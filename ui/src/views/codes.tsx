@@ -1,7 +1,7 @@
-import { ClipboardPaste, ScanLine, Share2 } from 'lucide-react'
-import { type ReactNode, useEffect, useState } from 'react'
+import { ScanLine, Share2 } from 'lucide-react'
+import { type ReactNode, useState } from 'react'
 import { change, hostName, saved } from '../lib/core.ts'
-import { call, codeOf, type Host } from '../lib/ipc.ts'
+import { call, type Host } from '../lib/ipc.ts'
 import { code } from '../lib/links.ts'
 import { guest } from '../lib/open.ts'
 import { goPage } from '../lib/page.ts'
@@ -27,10 +27,10 @@ import {
 } from '../panel/ui/core.tsx'
 
 /**
- * Codes of other devices: `pair` adds one of your own, `watch` shows a shared terminal, `add` holds a host, and
- * `reply` tells a device that was not reached where to call back. See `core/src/peers.rs`.
+ * Codes of other devices: `pair` adds one of your own, `watch` shows a shared terminal, and `add` holds a host.
+ * See `core/src/peers.rs`.
  */
-const kindOf = (text: string) => /^airlink:\/\/(pair|watch|add|reply)\//.exec(text.trim())?.[1] ?? null
+const kindOf = (text: string) => /^airlink:\/\/(pair|watch|add)\//.exec(text.trim())?.[1] ?? null
 
 export const scan = async () => {
   const c = await scanCode()
@@ -81,7 +81,6 @@ function Inner({ text, close }: { text: string; close: () => void }) {
       </Dialog>
     )
   if (kind === 'add') return <Take text={text} close={close} />
-  if (kind === 'reply') return <Answer text={text} close={close} />
   return <Enter start={text} close={close} />
 }
 function Enter({ start, close }: { start: string; close: () => void }) {
@@ -93,7 +92,7 @@ function Enter({ start, close }: { start: string; close: () => void }) {
         cancel={close}
         onSubmit={async () => {
           // Messengers like to add words around a link.
-          const c = /airlink:\/\/(?:pair|watch|add|reply)\/[\w\s-]+/.exec(text)?.[0]
+          const c = /airlink:\/\/(?:pair|watch|add)\/[\w\s-]+/.exec(text)?.[0]
           if (!c) throw Object.assign(new Error(), { code: 'code_invalid' })
           code.set(c.trim())
         }}
@@ -128,82 +127,27 @@ function Enter({ start, close }: { start: string; close: () => void }) {
     </Dialog>
   )
 }
-/** When no way leads to the other side, it may still find the way here. */
-export function WayBack({ text }: { text: string }) {
-  const [back, setBack] = useState('')
-  useEffect(() => void call<string>('code_reply', { code: text }).then(setBack, () => {}), [text])
-  if (!back) return null
-  return (
-    <div className="grid gap-3">
-      <p>
-        {t(
-          'The other device cannot be reached directly. Send this answer back. If it is entered there, both try at the same time, which opens many networks.',
-        )}
-      </p>
-      <Code>{back}</Code>
-      {isPhone && (
-        <span>
-          <Send text={back} label={t('Send')} />
-        </span>
-      )}
-      <p className="text-sm text-dim">
-        {t(
-          'It always works when both are in the same Wi-Fi or VPN. There is no server in between that could help out.',
-        )}
-      </p>
-    </div>
-  )
-}
 function Pair({ text, close }: { text: string; close: () => void }) {
-  const [far, setFar] = useState(false)
   return (
     <Dialog open onClose={close} title={t('Connect with your other device?')}>
       <Form
-        submit={far ? t('Try again') : t('Connect')}
+        submit={t('Connect')}
         cancel={close}
         onSubmit={async () => {
-          try {
-            const name = await change<string>('device_join', { code: text })
-            toast(t('{name} is connected', { name: name || 'Airlink' }))
-            goPage('devices')
-            close()
-          } catch (e) {
-            if (codeOf(e) !== 'peer_unreachable') throw e
-            setFar(true)
-          }
-        }}
-      >
-        {far ? (
-          <WayBack text={text} />
-        ) : (
-          <>
-            <p>
-              {t(
-                'Both devices then have the same hosts, passwords, keys, snippets and panels, and stay in step.',
-              )}
-            </p>
-            <Note kind="warn">
-              {t('Only for your own devices. Whoever made this code gets everything that is saved here.')}
-            </Note>
-          </>
-        )}
-      </Form>
-    </Dialog>
-  )
-}
-function Answer({ text, close }: { text: string; close: () => void }) {
-  return (
-    <Dialog open onClose={close} title={t('Call the other device back?')}>
-      <Form
-        submit={t('Continue')}
-        cancel={close}
-        onSubmit={async () => {
-          await call('code_answer', { code: text })
-          toast(t('Trying for two minutes. The other side has to keep its window open.'))
+          const name = await change<string>('device_join', { code: text })
+          toast(t('{name} is connected', { name: name || 'Airlink' }))
+          goPage('devices')
           close()
         }}
       >
-        <p>{t('This answer belongs to a code that you made here.')}</p>
+        <p>
+          {t(
+            'Both devices then have the same hosts, passwords, keys, snippets and panels, and stay in step.',
+          )}
+        </p>
+        <Note kind="warn">
+          {t('Only for your own devices. Whoever made this code gets everything that is saved here.')}
+        </Note>
       </Form>
     </Dialog>
   )
@@ -354,9 +298,6 @@ function ShareTerm({ pane, text }: { pane: string; text: string }) {
               {t('Stop sharing')}
             </Button>
             {isPhone && <Send text={text} label={t('Send')} />}
-            <Button icon={<ClipboardPaste className="size-4" />} onClick={() => code.set('')}>
-              {t('Enter an answer')}
-            </Button>
           </span>
         </div>
       </div>

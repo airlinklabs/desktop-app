@@ -28,7 +28,6 @@ import { isTouch, useTouch } from '../lib/phone.ts'
 import { getLocal, setLocal, useLocal } from '../lib/prefs.ts'
 import { attach, start as share } from '../lib/share.ts'
 import type { Pane } from '../lib/tabs.ts'
-import { WayBack } from '../views/codes.tsx'
 import { Sharing } from './sharing.tsx'
 import { fingers, KeyRow, type Mods, modded } from './touch.tsx'
 
@@ -42,9 +41,7 @@ const colors = () => ({
   cursorAccent: isLight() ? light.background! : dark.background!,
 })
 type State =
-  | { t: 'connecting' | 'far' | 'asked' }
-  | { t: 'open' }
-  | { t: 'closed'; error?: unknown; code?: number | null }
+  { t: 'connecting' | 'asked' } | { t: 'open' } | { t: 'closed'; error?: unknown; code?: number | null }
 
 export function TermPane({ pane, active, visible }: { pane: Pane; active: boolean; visible: boolean }) {
   const content = pane.content as Extract<Pane['content'], { type: 'term' }>
@@ -178,7 +175,7 @@ export function TermPane({ pane, active, visible }: { pane: Pane; active: boolea
                 live = true
                 if (guest) setState({ t: 'open' })
               }
-              if (n.t === 'far' || n.t === 'asked') setState({ t: n.t })
+              if (n.t === 'asked') setState({ t: n.t })
               if (n.t === 'write') setMay(n.on)
               if (n.t === 'fresh') x.reset()
               if (n.t === 'size') {
@@ -441,13 +438,6 @@ export function TermPane({ pane, active, visible }: { pane: Pane; active: boolea
         <p role="status" className="pointer-events-none absolute inset-x-0 top-1/3 text-center text-dim">
           {t('Waiting for the other person to agree…')}
         </p>
-      )}
-      {state.t === 'far' && target.kind === 'guest' && (
-        <div className="absolute inset-0 overflow-y-auto bg-bg p-4">
-          <div className="panel mx-auto max-w-lg p-5">
-            <WayBack text={target.code} />
-          </div>
-        </div>
       )}
       {touch && (!guest || may) && state.t === 'open' && (
         <KeyRow

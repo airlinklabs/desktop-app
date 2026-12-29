@@ -45,7 +45,8 @@ for (const f of readdirSync(dir)) {
 }
 const missing = systems.flatMap(([, n]) => n).filter((n) => !platforms[n])
 if (missing.length) console.warn(`No file for: ${missing.join(', ')}`)
-if (missing.length && process.env.CI) process.exit(1)
+// A Mac may come later, see the workflow.
+if (missing.some((n) => !n.startsWith('darwin')) && process.env.CI) process.exit(1)
 const list = { version, notes, pub_date: new Date().toISOString(), platforms }
 writeFileSync(join(dir, 'latest.json'), `${JSON.stringify(list, null, 1)}\n`)
 writeFileSync(join(dir, '..', 'notes.md'), `${notes}\n`)

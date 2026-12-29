@@ -54,7 +54,9 @@ export const codes: Record<string, string> = {
   panel_unreachable: msg('The panel cannot be reached. Check the address and your connection.'),
   password_too_short: msg('The password needs at least 8 characters.'),
   peer_network: msg('The app cannot use the network.'),
-  peer_unreachable: msg('The other device cannot be reached directly.'),
+  peer_unreachable: msg(
+    'The other device does not answer. Both need the internet or the same network, Airlink open, and version 0.5 or newer.',
+  ),
   phone: msg('The phone could not do this.'),
   phone_files: msg('The app may not see the files of this phone yet.'),
   port_in_use: msg('This port is already used by another program.'),

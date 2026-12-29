@@ -85,7 +85,8 @@ jobs:
         with: { name: airlink-android, path: out, if-no-files-found: error }
   publish:
     needs: [build, android]
-    if: inputs.release
+    # GitHub sometimes has no Mac to give. The others do not wait for it: "Re-run failed jobs" adds it later.
+    if: "!cancelled() && inputs.release && needs.android.result == 'success'"
     runs-on: ubuntu-24.04
     permissions:
       contents: write
@@ -109,5 +110,6 @@ jobs:
       - env: { GH_TOKEN: "${{ github.token }}" }
         run: |
           v=$(jq -r .version package.json)
+          if gh release view "v$v" >/dev/null 2>&1; then gh release upload "v$v" release/files/* --clobber; exit; fi
           gh release create "v$v" release/files/* --draft --target "$GITHUB_SHA" --title "Airlink $v" --notes-file release/notes.md
           gh release edit "v$v" --draft=false --latest

@@ -8,7 +8,7 @@ use crate::error::{Result, err, fail};
 use crate::peers::{Bye, Hello, Peers, Ticket, clean, hello, receive, same, send, why};
 use crate::term::{In, Note, Output};
 use crate::util::{id, lock, random};
-use quinn::{Connection, RecvStream, SendStream};
+use iroh::endpoint::{Connection, RecvStream, SendStream};
 use serde_json::json;
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
@@ -52,9 +52,6 @@ pub struct Shares(Mutex<HashMap<String, Share>>);
 impl Shares {
     pub fn any(&self) -> bool {
         !lock(&self.0).is_empty()
-    }
-    pub fn has(&self, secret: &str) -> bool {
-        lock(&self.0).values().any(|s| same(&s.secret, secret))
     }
     pub fn clear(&self) {
         for (_, s) in lock(&self.0).drain() {
@@ -214,16 +211,7 @@ impl Peers {
         out: Output,
     ) -> Result<Option<u32>> {
         let t = Ticket::parse(&code, "watch")?;
-        // Long enough to send a code back, see [`Peers::reply`].
-        let slow = async {
-            tokio::time::sleep(Duration::from_secs(6)).await;
-            out.note(Note::Far);
-            std::future::pending::<()>().await
-        };
-        let c = tokio::select! {
-            c = self.reach(&t.id, t.addresses, Duration::from_secs(600)) => c?,
-            () = slow => return Err(err("peer_unreachable")),
-        };
+        let c = self.reach(&t.id, t.addresses, Duration::from_secs(60)).await?;
         let lost = |e| fail("connection_lost", e);
         let (mut s, mut r) = c.open_bi().await.map_err(lost)?;
         hello(&mut s, &Hello::Watch { secret: hex::encode(t.secret), name: self.name() }).await?;

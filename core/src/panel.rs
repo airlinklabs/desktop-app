@@ -104,12 +104,12 @@ impl ServerCertVerifier for Look {
     }
 }
 #[cfg(not(target_os = "android"))]
-fn system_roots() -> Vec<CertificateDer<'static>> {
+pub(crate) fn system_roots() -> Vec<CertificateDer<'static>> {
     rustls_native_certs::load_native_certs().certs
 }
 /// Android keeps one file for each authority. Newer versions have them in a part that is updated on its own.
 #[cfg(target_os = "android")]
-fn system_roots() -> Vec<CertificateDer<'static>> {
+pub(crate) fn system_roots() -> Vec<CertificateDer<'static>> {
     let dirs = ["/apex/com.android.conscrypt/cacerts", "/system/etc/security/cacerts"];
     let files = dirs.iter().find_map(|d| std::fs::read_dir(d).ok()).into_iter().flatten().flatten();
     files

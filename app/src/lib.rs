@@ -297,7 +297,7 @@ async fn term_close(app: Core<'_>, id: String) -> Result<()> {
 // ── Other devices ─────────────────────────────────────────────────────────────
 #[tauri::command]
 async fn devices(app: Core<'_>) -> Result<Value> {
-    app.peers.view().await
+    app.peers.view()
 }
 #[tauri::command]
 async fn device_invite(app: Core<'_>) -> Result<String> {
@@ -322,14 +322,6 @@ async fn device_rename(app: Core<'_>, name: String) -> Result<()> {
 #[tauri::command]
 async fn device_router(app: Core<'_>, on: bool) -> Result<()> {
     app.peers.set_router(on).await
-}
-#[tauri::command]
-async fn code_reply(app: Core<'_>, code: String) -> Result<String> {
-    app.peers.reply(&code).await
-}
-#[tauri::command]
-async fn code_answer(app: Core<'_>, code: String) -> Result<()> {
-    app.peers.answer(&code)
 }
 #[tauri::command]
 async fn share_open(app: Core<'_>, cols: u16, rows: u16) -> Result<Value> {
@@ -776,8 +768,6 @@ pub fn run() {
             device_remove,
             device_rename,
             device_router,
-            code_reply,
-            code_answer,
             share_open,
             share_stop,
             share_write,

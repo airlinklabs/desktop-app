@@ -60,7 +60,7 @@ export function Devices() {
     <>
       <PageHeader
         title={t('Devices')}
-        description={t('Hosts, keys and panels stay the same on all of them, directly and without a server.')}
+        description={t('Hosts, keys and panels stay the same on all of them, directly and encrypted.')}
         actions={
           <>
             <Button
@@ -99,7 +99,15 @@ export function Devices() {
                       {me ? t('This device') : (systems[d.os] ?? d.os)}
                     </span>
                   </span>
-                  {!me && <Badge tone={on ? 'ok' : 'off'}>{on ? t('Connected') : t('Not reachable')}</Badge>}
+                  {!me && (
+                    <Badge tone={on ? 'ok' : 'off'}>
+                      {!on
+                        ? t('Not reachable')
+                        : a?.relayed.includes(d.id)
+                          ? t('Connected through a relay')
+                          : t('Connected directly')}
+                    </Badge>
+                  )}
                   <Menu
                     items={[
                       me && { label: t('Rename'), onClick: () => setName(true) },
@@ -119,16 +127,12 @@ export function Devices() {
           <div className="grid gap-4">
             <p className="text-dim">
               {t(
-                'In the same Wi-Fi or VPN they always find each other. Over the internet it depends on the router. If it does not work there, they catch up as soon as they are in the same network and both open.',
+                'It works in every network: other Wi-Fi, mobile data or on the way. The devices look for a direct way. Where there is none, a public relay passes on the encrypted data and cannot read it.',
               )}
             </p>
             <Toggle
               label={t('Ask the router for an open port')}
-              hint={
-                a?.open
-                  ? t('The router opened one.')
-                  : t('Only works if UPnP is allowed in the router. Only your devices and guests get in.')
-              }
+              hint={t('Makes a direct way more likely. Only your devices and guests get in.')}
               checked={a?.router ?? true}
               onChange={async (on) => {
                 await call('device_router', { on }).catch(toastError)
@@ -184,9 +188,6 @@ function Invite({ close }: { close: () => void }) {
               'The code works once, for five minutes. Show it to nobody: it gives access to everything here.',
             )}
           </Note>
-          <Button className="justify-self-start" size="sm" onClick={() => code.set('')}>
-            {t('Enter an answer')}
-          </Button>
         </div>
       )}
     </Dialog>

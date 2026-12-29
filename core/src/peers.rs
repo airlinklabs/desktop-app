@@ -1,11 +1,13 @@
-//! Direct connections between devices, without a server in between.
+//! Direct connections between devices, wherever they are.
 //!
 //! Each device has a key of its own, and that key is its name: a connection only comes about when the other side
 //! proves to hold the key that was asked for. QUIC with TLS 1.3 does this and encrypts everything.
 //!
-//! Devices find each other by the addresses they told each other, by a call into the own network, and through a
-//! port that the router opens if it is asked and allows that. Where two devices are both closed off, dialing at
-//! the same moment opens the way for IPv6. If nothing of this works, there is no connection: nobody else helps out.
+//! In the same network, devices find each other by the addresses they told each other and by a call into the
+//! network. Everywhere else `iroh` finds them by their key: public servers of its makers know which relay a device
+//! can be asked at, the relay introduces two devices, and both open a direct way through their routers. Where no
+//! direct way exists, as between some mobile networks, the relay passes on the encrypted packets. It sees the keys
+//! and addresses of the devices, and never what they say.
 
 use crate::ask::{Asker, Event};
 use crate::error::{Error, Result, err, fail};
@@ -15,35 +17,35 @@ use crate::util::{lock, now, random};
 use crate::vault::{Device, Me, Vault};
 use base64::Engine;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD as B64;
-use quinn::crypto::rustls::{QuicClientConfig, QuicServerConfig};
-use quinn::{Connection, Endpoint, RecvStream, SendStream, VarInt};
-use rustls::client::danger::{HandshakeSignatureValid, ServerCertVerified, ServerCertVerifier};
-use rustls::crypto::{WebPkiSupportedAlgorithms, aws_lc_rs, verify_tls13_signature_with_raw_key};
-use rustls::server::danger::{ClientCertVerified, ClientCertVerifier};
-use rustls::{DigitallySignedStruct, DistinguishedName, SignatureScheme};
-use rustls_pki_types::{
-    CertificateDer, PrivateKeyDer, PrivatePkcs8KeyDer, ServerName, SubjectPublicKeyInfoDer, UnixTime,
+use futures_util::StreamExt;
+use iroh::address_lookup::{DnsAddressLookup, PkarrPublisher, PkarrResolver};
+use iroh::endpoint::{
+    BindOpts, Connection, ConnectionError, Endpoint, PortmapperConfig, QuicTransportConfig, ReadExactError,
+    RecvStream, SendStream, VarInt, WriteError, presets,
 };
+use iroh::tls::CaTlsConfig;
+use iroh::{EndpointAddr, EndpointId, RelayMode, RelayUrl, SecretKey};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use socket2::{Domain, Protocol, SockRef, Socket, Type};
 use std::collections::{HashMap, HashSet};
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr, UdpSocket};
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use tokio::sync::{Notify, mpsc};
 use tokio::task::JoinSet;
 use tokio_util::sync::CancellationToken;
 
-const ALPN: &[u8] = b"airlink-peer/1";
+const ALPN: &[u8] = b"airlink-peer/2";
 /// Where devices listen for the call of another one in the same network. Not registered for anything.
 const GROUP: Ipv4Addr = Ipv4Addr::new(239, 255, 77, 78);
 const GROUP_PORT: u16 = 47_812;
 const PAIR_TIME: Duration = Duration::from_secs(5 * 60);
-/// All devices dial at the same moments of the clock, so both ends of a closed network open at once.
-const ROUND: u64 = 15_000;
+/// How often this device looks whether it is in another network, and calls for devices that are missing
+const TICK: Duration = Duration::from_secs(10);
+/// Ticks until a missing device is dialed again. It dials too once it is there, so waiting longer costs nothing.
+const PAUSES: [u32; 4] = [2, 3, 6, 30];
 const MAX_FRAME: usize = 32 << 20;
 /// Connections of strangers that did not say yet what they want
 const STRANGERS: usize = 32;
@@ -67,7 +69,7 @@ impl Bye {
 /// The reason why a connection ended, as an error for the person.
 pub fn why(c: &Connection) -> Error {
     match c.close_reason() {
-        Some(quinn::ConnectionError::ApplicationClosed(a)) => err(match a.error_code.into_inner() {
+        Some(ConnectionError::ApplicationClosed(a)) => err(match a.error_code.into_inner() {
             1 => "device_removed",
             2 => "share_refused",
             4 => "code_expired",
@@ -79,156 +81,23 @@ pub fn why(c: &Connection) -> Error {
 }
 
 // ── Keys ──────────────────────────────────────────────────────────────────────
-/// The fixed start of an Ed25519 key in PKCS #8 and in SPKI (RFC 8410). The key itself follows.
-const PRIVATE: [u8; 16] = [0x30, 0x2e, 2, 1, 0, 0x30, 5, 6, 3, 0x2b, 0x65, 0x70, 4, 0x22, 4, 0x20];
-const PUBLIC: [u8; 12] = [0x30, 0x2a, 0x30, 5, 6, 3, 0x2b, 0x65, 0x70, 3, 0x21, 0];
-fn signer(seed: &str) -> Option<Arc<dyn rustls::sign::SigningKey>> {
-    let seed: [u8; 32] = hex::decode(seed).ok()?.try_into().ok()?;
-    let der = PrivateKeyDer::Pkcs8(PrivatePkcs8KeyDer::from([&PRIVATE[..], &seed].concat()));
-    aws_lc_rs::sign::any_eddsa_type(match &der {
-        PrivateKeyDer::Pkcs8(k) => k,
-        _ => return None,
-    })
-    .ok()
+fn key(me: &Me) -> Option<SecretKey> {
+    let seed: [u8; 32] = hex::decode(&me.seed).ok()?.try_into().ok()?;
+    Some(SecretKey::from_bytes(&seed))
 }
 /// The public key of this device in hex, once it has one.
 pub fn own_id(me: &Me) -> Option<String> {
-    let k = signer(&me.seed)?;
-    let spki = k.public_key()?;
-    spki.strip_prefix(&PUBLIC[..]).map(hex::encode)
+    key(me).map(|k| hex::encode(k.public().as_bytes()))
 }
-fn id_of(cert: &[u8]) -> Option<String> {
-    cert.strip_prefix(&PUBLIC[..]).filter(|k| k.len() == 32).map(hex::encode)
+fn endpoint_id(id: &str) -> Option<EndpointId> {
+    EndpointId::from_bytes(&hex::decode(id).ok()?.try_into().ok()?).ok()
 }
-pub fn peer(c: &Connection) -> Option<String> {
-    let certs = c.peer_identity()?.downcast::<Vec<CertificateDer<'static>>>().ok()?;
-    id_of(certs.first()?)
+pub fn peer(c: &Connection) -> String {
+    hex::encode(c.remote_id().as_bytes())
 }
-fn algorithms() -> WebPkiSupportedAlgorithms {
-    aws_lc_rs::default_provider().signature_verification_algorithms
-}
-/// Accepts exactly the key that was asked for, or as a server any key: who may do what is decided afterwards.
-#[derive(Debug)]
-struct Only(Option<String>);
-impl Only {
-    fn check(&self, cert: &[u8]) -> Result<(), rustls::Error> {
-        let ok = id_of(cert).is_some_and(|i| self.0.as_ref().is_none_or(|o| *o == i));
-        ok.then_some(()).ok_or_else(|| rustls::Error::General("another device".into()))
-    }
-}
-fn signed(m: &[u8], c: &[u8], d: &DigitallySignedStruct) -> Result<HandshakeSignatureValid, rustls::Error> {
-    verify_tls13_signature_with_raw_key(m, &SubjectPublicKeyInfoDer::from(c), d, &algorithms())
-}
-impl ServerCertVerifier for Only {
-    fn verify_server_cert(
-        &self,
-        cert: &CertificateDer<'_>,
-        _: &[CertificateDer<'_>],
-        _: &ServerName<'_>,
-        _: &[u8],
-        _: UnixTime,
-    ) -> Result<ServerCertVerified, rustls::Error> {
-        self.check(cert).map(|()| ServerCertVerified::assertion())
-    }
-    fn verify_tls12_signature(
-        &self,
-        _: &[u8],
-        _: &CertificateDer<'_>,
-        _: &DigitallySignedStruct,
-    ) -> Result<HandshakeSignatureValid, rustls::Error> {
-        Err(rustls::Error::General("TLS 1.3 only".into()))
-    }
-    fn verify_tls13_signature(
-        &self,
-        m: &[u8],
-        c: &CertificateDer<'_>,
-        d: &DigitallySignedStruct,
-    ) -> Result<HandshakeSignatureValid, rustls::Error> {
-        signed(m, c, d)
-    }
-    fn supported_verify_schemes(&self) -> Vec<SignatureScheme> {
-        algorithms().supported_schemes()
-    }
-    fn requires_raw_public_keys(&self) -> bool {
-        true
-    }
-}
-impl ClientCertVerifier for Only {
-    fn root_hint_subjects(&self) -> &[DistinguishedName] {
-        &[]
-    }
-    fn verify_client_cert(
-        &self,
-        cert: &CertificateDer<'_>,
-        _: &[CertificateDer<'_>],
-        _: UnixTime,
-    ) -> Result<ClientCertVerified, rustls::Error> {
-        self.check(cert).map(|()| ClientCertVerified::assertion())
-    }
-    fn verify_tls12_signature(
-        &self,
-        _: &[u8],
-        _: &CertificateDer<'_>,
-        _: &DigitallySignedStruct,
-    ) -> Result<HandshakeSignatureValid, rustls::Error> {
-        Err(rustls::Error::General("TLS 1.3 only".into()))
-    }
-    fn verify_tls13_signature(
-        &self,
-        m: &[u8],
-        c: &CertificateDer<'_>,
-        d: &DigitallySignedStruct,
-    ) -> Result<HandshakeSignatureValid, rustls::Error> {
-        signed(m, c, d)
-    }
-    fn supported_verify_schemes(&self) -> Vec<SignatureScheme> {
-        algorithms().supported_schemes()
-    }
-    fn requires_raw_public_keys(&self) -> bool {
-        true
-    }
-}
-fn certified(me: &Me) -> Result<Arc<rustls::sign::CertifiedKey>> {
-    let key = signer(&me.seed).ok_or_else(|| err("vault_damaged"))?;
-    let spki = key.public_key().ok_or_else(|| err("vault_damaged"))?.to_vec();
-    Ok(Arc::new(rustls::sign::CertifiedKey::new(vec![CertificateDer::from(spki)], key)))
-}
-fn transport() -> Arc<quinn::TransportConfig> {
-    let mut t = quinn::TransportConfig::default();
-    t.keep_alive_interval(Some(Duration::from_secs(5)));
-    t.max_idle_timeout(Some(VarInt::from_u32(20_000).into()));
-    t.max_concurrent_bidi_streams(VarInt::from_u32(8));
-    t.max_concurrent_uni_streams(VarInt::from_u32(0));
-    Arc::new(t)
-}
-fn server_config(me: &Me) -> Result<quinn::ServerConfig> {
-    let bad = |e: rustls::Error| fail("peer_network", e);
-    let mut c = rustls::ServerConfig::builder_with_provider(Arc::new(aws_lc_rs::default_provider()))
-        .with_protocol_versions(&[&rustls::version::TLS13])
-        .map_err(bad)?
-        .with_client_cert_verifier(Arc::new(Only(None)))
-        .with_cert_resolver(Arc::new(rustls::server::AlwaysResolvesServerRawPublicKeys::new(certified(me)?)));
-    c.alpn_protocols = vec![ALPN.to_vec()];
-    let c = QuicServerConfig::try_from(c).map_err(|e| fail("peer_network", e))?;
-    let mut c = quinn::ServerConfig::with_crypto(Arc::new(c));
-    c.transport_config(transport());
-    Ok(c)
-}
-fn client_config(me: &Me, id: &str) -> Result<quinn::ClientConfig> {
-    let bad = |e: rustls::Error| fail("peer_network", e);
-    let mut c = rustls::ClientConfig::builder_with_provider(Arc::new(aws_lc_rs::default_provider()))
-        .with_protocol_versions(&[&rustls::version::TLS13])
-        .map_err(bad)?
-        .dangerous()
-        .with_custom_certificate_verifier(Arc::new(Only(Some(id.into()))))
-        .with_client_cert_resolver(Arc::new(rustls::client::AlwaysResolvesClientRawPublicKeys::new(
-            certified(me)?,
-        )));
-    c.alpn_protocols = vec![ALPN.to_vec()];
-    let c = QuicClientConfig::try_from(c).map_err(|e| fail("peer_network", e))?;
-    let mut c = quinn::ClientConfig::new(Arc::new(c));
-    c.transport_config(transport());
-    Ok(c)
+/// Whether a relay passes on what is said, because there is no direct way (yet).
+fn relayed(c: &Connection) -> bool {
+    c.paths().iter().any(|p| p.is_selected() && p.is_relay())
 }
 
 // ── Codes ─────────────────────────────────────────────────────────────────────
@@ -300,11 +169,9 @@ pub enum Hello {
     Sync,
     /// Somebody who wants to see a shared terminal
     Watch { secret: String, name: String },
-    /// The one who shares calls back, because the other way round nobody came through.
-    Call,
 }
 pub async fn send(s: &mut SendStream, kind: u8, data: &[u8]) -> Result<()> {
-    let lost = |e: quinn::WriteError| fail("connection_lost", e);
+    let lost = |e: WriteError| fail("connection_lost", e);
     let n = u32::try_from(data.len()).map_err(|_| err("too_large"))?;
     s.write_all(&n.to_be_bytes()).await.map_err(lost)?;
     s.write_all(&[kind]).await.map_err(lost)?;
@@ -315,7 +182,7 @@ pub async fn receive(r: &mut RecvStream, max: usize) -> Result<Option<(u8, Vec<u
     let mut head = [0; 5];
     match r.read_exact(&mut head).await {
         Ok(()) => {}
-        Err(quinn::ReadExactError::FinishedEarly(0)) => return Ok(None),
+        Err(ReadExactError::FinishedEarly(0)) => return Ok(None),
         Err(e) => return Err(fail("connection_lost", e)),
     }
     let n = u32::from_be_bytes([head[0], head[1], head[2], head[3]]) as usize;
@@ -325,8 +192,8 @@ pub async fn receive(r: &mut RecvStream, max: usize) -> Result<Option<(u8, Vec<u
     // Grows with what really arrives, not with what was announced.
     let mut data = Vec::with_capacity(n.min(64 << 10));
     while data.len() < n {
-        match r.read_chunk(n - data.len(), true).await {
-            Ok(Some(c)) => data.extend_from_slice(&c.bytes),
+        match r.read_chunk(n - data.len()).await {
+            Ok(Some(c)) => data.extend_from_slice(&c),
             Ok(None) => return Err(err("connection_lost")),
             Err(e) => return Err(fail("connection_lost", e)),
         }
@@ -338,16 +205,20 @@ pub async fn hello(s: &mut SendStream, h: &Hello) -> Result<()> {
 }
 
 // ── Network ───────────────────────────────────────────────────────────────────
+/// Which ways a device may use. Everything but `All` is for tests on one machine.
+#[derive(Clone, Default)]
+pub enum Ways {
+    #[default]
+    All,
+    Loopback,
+    /// Only over this relay, as if every network in between was closed
+    Relay(RelayUrl),
+}
 struct Net {
     id: String,
-    me: Me,
-    ends: Vec<Endpoint>,
-    /// The sockets of the endpoints once more, so a call into the network comes from the address to answer to
-    raw: Vec<UdpSocket>,
+    end: Endpoint,
     port: u16,
     stop: CancellationToken,
-    /// Address that the router opened
-    outside: Mutex<Option<SocketAddr>>,
     poke: Notify,
     strangers: Arc<tokio::sync::Semaphore>,
 }
@@ -375,15 +246,9 @@ pub struct Peers {
     live: Mutex<HashMap<String, Live>>,
     dialing: Mutex<HashSet<String>>,
     pairing: Mutex<Option<Pairing>>,
-    /// Devices that somebody waits for, and the way to hand over a connection that comes from them
-    calls: Mutex<HashMap<String, mpsc::Sender<Way>>>,
-    /// Tests on one machine reach each other by this instead of the addresses of the machine.
-    loopback: AtomicBool,
-}
-enum Way {
-    /// Heard in the own network
-    At(SocketAddr),
-    Came(Box<Connection>),
+    /// Devices that somebody waits for, and the way to tell where they were heard
+    calls: Mutex<HashMap<String, mpsc::Sender<SocketAddr>>>,
+    ways: Mutex<Ways>,
 }
 /// Forgets who was waited for, also when the wait was given up.
 struct Expect<'a>(&'a Peers, String);
@@ -393,15 +258,40 @@ impl Drop for Expect<'_> {
     }
 }
 
-fn socket(v6: bool, port: u16) -> std::io::Result<UdpSocket> {
-    let s = Socket::new(if v6 { Domain::IPV6 } else { Domain::IPV4 }, Type::DGRAM, Some(Protocol::UDP))?;
-    if v6 {
-        s.set_only_v6(true)?;
+async fn bind(me: &Me, port: u16, ways: Ways) -> Result<Endpoint> {
+    let bad = |e: &dyn std::fmt::Display| fail("peer_network", e);
+    let transport = QuicTransportConfig::builder()
+        .keep_alive_interval(Duration::from_secs(5))
+        .max_idle_timeout(Some(VarInt::from_u32(20_000).into()))
+        .max_concurrent_bidi_streams(VarInt::from_u32(8))
+        .max_concurrent_uni_streams(VarInt::from_u32(0));
+    let mut b = Endpoint::builder(presets::Minimal)
+        .secret_key(key(me).ok_or_else(|| err("vault_damaged"))?)
+        .alpns(vec![ALPN.to_vec()])
+        .transport_config(transport.build())
+        .clear_ip_transports();
+    if me.quiet || !matches!(ways, Ways::All) {
+        b = b.portmapper_config(PortmapperConfig::Disabled);
     }
-    s.set_nonblocking(true)?;
-    let ip: IpAddr = if v6 { Ipv6Addr::UNSPECIFIED.into() } else { Ipv4Addr::UNSPECIFIED.into() };
-    s.bind(&SocketAddr::new(ip, port).into())?;
-    Ok(s.into())
+    b = match ways {
+        // Published is only the relay of this device, not its addresses.
+        Ways::All => b
+            .relay_mode(RelayMode::Default)
+            .address_lookup(PkarrPublisher::n0_dns())
+            .address_lookup(PkarrResolver::n0_dns())
+            .address_lookup(DnsAddressLookup::n0_dns())
+            .ca_tls_config(CaTlsConfig::embedded().with_extra_roots(crate::panel::system_roots()))
+            .proxy_from_env()
+            .bind_addr((Ipv4Addr::UNSPECIFIED, port))
+            .map_err(|e| bad(&e))?
+            .bind_addr_with_opts((Ipv6Addr::UNSPECIFIED, port), BindOpts::default().set_is_required(false))
+            .map_err(|e| bad(&e))?,
+        Ways::Loopback => {
+            b.relay_mode(RelayMode::Disabled).bind_addr((Ipv4Addr::LOCALHOST, port)).map_err(|e| bad(&e))?
+        }
+        Ways::Relay(url) => b.relay_mode(RelayMode::custom([url])),
+    };
+    b.bind().await.map_err(|e| bad(&e))
 }
 fn networks() -> Vec<if_addrs::Interface> {
     // Networks of containers and virtual machines lead nowhere for another device.
@@ -410,6 +300,7 @@ fn networks() -> Vec<if_addrs::Interface> {
     all.retain(|i| !i.is_loopback() && !inner.iter().any(|n| i.name.starts_with(n)));
     all
 }
+/// Whether an address is one of the internet.
 fn global(ip: IpAddr) -> bool {
     match ip {
         IpAddr::V4(i) => {
@@ -445,24 +336,23 @@ fn tag(id: &str, nonce: &[u8]) -> [u8; 8] {
     std::array::from_fn(|i| d[i])
 }
 impl Net {
-    fn addresses(&self, loopback: bool) -> Vec<SocketAddr> {
-        if loopback {
-            return vec![SocketAddr::new(Ipv4Addr::LOCALHOST.into(), self.port)];
+    fn addresses(&self, ways: &Ways) -> Vec<SocketAddr> {
+        match ways {
+            Ways::All => addresses(self.port),
+            Ways::Loopback => vec![SocketAddr::new(Ipv4Addr::LOCALHOST.into(), self.port)],
+            Ways::Relay(_) => vec![],
         }
-        let mut a = addresses(self.port);
-        a.extend(*lock(&self.outside));
-        a
     }
     /// Calls into the own networks: whoever waits for this device now knows where it is.
     fn call_out(&self) {
         let nonce = random::<8>();
-        let text = [&b"ALN1"[..], &nonce, &tag(&self.id, &nonce)].concat();
-        for s in self.raw.iter().filter(|s| s.local_addr().is_ok_and(|a| a.is_ipv4())) {
-            for i in networks() {
-                if let IpAddr::V4(ip) = i.ip() {
-                    let _ = SockRef::from(s).set_multicast_if_v4(&ip);
-                    let _ = s.send_to(&text, (GROUP, GROUP_PORT));
-                }
+        let text = [&b"ALN2"[..], &nonce, &tag(&self.id, &nonce), &self.port.to_be_bytes()].concat();
+        for i in networks() {
+            if let IpAddr::V4(ip) = i.ip()
+                && let Ok(s) = UdpSocket::bind((ip, 0))
+            {
+                let _ = SockRef::from(&s).set_multicast_if_v4(&ip);
+                let _ = s.send_to(&text, (GROUP, GROUP_PORT));
             }
         }
     }
@@ -476,40 +366,6 @@ fn listener() -> std::io::Result<tokio::net::UdpSocket> {
     s.bind(&SocketAddr::new(Ipv4Addr::UNSPECIFIED.into(), GROUP_PORT).into())?;
     tokio::net::UdpSocket::from_std(s.into())
 }
-/// Asks the router to open the port, if the person allows that in the router.
-async fn open_port(net: std::sync::Weak<Net>, port: u16, stop: CancellationToken) {
-    use igd_next::{PortMappingProtocol::UDP, SearchOptions, aio::tokio::search_gateway};
-    let work = async {
-        loop {
-            let mut o = SearchOptions::default();
-            o.timeout = Some(Duration::from_secs(4));
-            let mut found = None;
-            if let Ok(g) = search_gateway(o).await {
-                // The address in the network of the router, and not one of a VPN.
-                let here = networks().into_iter().find_map(|i| match (i.addr, g.addr.ip()) {
-                    (if_addrs::IfAddr::V4(a), IpAddr::V4(r)) => {
-                        let m = u32::from(a.netmask);
-                        (u32::from(a.ip) & m == u32::from(r) & m).then_some(a.ip)
-                    }
-                    _ => None,
-                });
-                if let Some(ip) = here
-                    && g.add_port(UDP, port, SocketAddr::new(ip.into(), port), 3600, "Airlink").await.is_ok()
-                    && let Ok(out) = g.get_external_ip().await
-                    && global(out)
-                {
-                    found = Some(SocketAddr::new(out, port));
-                }
-            }
-            let Some(n) = net.upgrade() else { return };
-            *lock(&n.outside) = found;
-            drop(n);
-            tokio::time::sleep(Duration::from_secs(if found.is_some() { 1800 } else { 600 })).await;
-        }
-    };
-    tokio::select! { () = stop.cancelled() => {} () = work => {} }
-}
-
 impl Peers {
     pub fn new(vault: Arc<Vault>, asker: Arc<Asker>, name: String) -> Arc<Self> {
         Arc::new(Self {
@@ -522,15 +378,15 @@ impl Peers {
             dialing: Mutex::default(),
             pairing: Mutex::default(),
             calls: Mutex::default(),
-            loopback: AtomicBool::new(false),
+            ways: Mutex::default(),
         })
     }
     /// For tests
-    pub fn set_loopback(&self) {
-        self.loopback.store(true, Ordering::Relaxed);
+    pub fn set_ways(&self, w: Ways) {
+        *lock(&self.ways) = w;
     }
-    fn local(&self) -> bool {
-        self.loopback.load(Ordering::Relaxed)
+    fn ways(&self) -> Ways {
+        lock(&self.ways).clone()
     }
     pub fn set_name(&self, n: String) {
         *lock(&self.name) = n;
@@ -547,18 +403,13 @@ impl Peers {
         Ok(())
     }
     pub async fn stop(&self) {
+        self.shares.clear();
+        *lock(&self.pairing) = None;
         if let Some(n) = self.net.lock().await.take() {
             n.stop.cancel();
-            for e in &n.ends {
-                e.close(VarInt::from_u32(Bye::Done as u32), b"");
-            }
-            for e in &n.ends {
-                let _ = tokio::time::timeout(Duration::from_secs(1), e.wait_idle()).await;
-            }
+            let _ = tokio::time::timeout(Duration::from_secs(3), n.end.close()).await;
         }
-        *lock(&self.pairing) = None;
         lock(&self.live).clear();
-        self.shares.clear();
     }
     async fn net(self: &Arc<Self>) -> Result<Arc<Net>> {
         let mut slot = self.net.lock().await;
@@ -566,62 +417,43 @@ impl Peers {
             return Ok(n.clone());
         }
         let mut me = self.vault.read(|d| d.me.clone())?;
-        let mut old = me.port;
         if own_id(&me).is_none() {
             me.seed = hex::encode(random::<32>());
         }
         // The same port each time, so others still find the way. Another one if somebody else has it.
-        let s4 = socket(false, old).or_else(|_| {
-            old = 0;
-            socket(false, 0)
-        });
-        let s4 = s4.map_err(|e| fail("peer_network", e))?;
-        let port = s4.local_addr()?.port();
-        let sockets: Vec<UdpSocket> = std::iter::once(s4).chain(socket(true, port).ok()).collect();
+        let end = match bind(&me, me.port, self.ways()).await {
+            Err(_) if me.port != 0 => bind(&me, 0, self.ways()).await?,
+            r => r?,
+        };
+        let port = end.bound_sockets().iter().find(|a| a.is_ipv4()).map_or(0, SocketAddr::port);
         me.port = port;
-        let kept = me.clone();
-        self.vault.change(|d| {
-            d.me = kept;
-            Ok(())
-        })?;
-        let config = server_config(&me)?;
-        let (mut ends, mut raw) = (vec![], vec![]);
-        for s in sockets {
-            raw.push(s.try_clone()?);
-            let run = Arc::new(quinn::TokioRuntime);
-            ends.push(Endpoint::new(Default::default(), Some(config.clone()), s, run)?);
-        }
         let n = Arc::new(Net {
             id: own_id(&me).ok_or_else(|| err("vault_damaged"))?,
-            ends,
-            raw,
+            end,
             port,
             stop: CancellationToken::new(),
-            outside: Mutex::default(),
             poke: Notify::new(),
             strangers: Arc::new(tokio::sync::Semaphore::new(STRANGERS)),
-            me,
         });
+        self.vault.change(|d| {
+            d.me = me;
+            Ok(())
+        })?;
         self.run(&n);
         *slot = Some(n.clone());
         Ok(n)
     }
     // Not part of `net`, because the work that starts here calls it again.
     fn run(self: &Arc<Self>, n: &Arc<Net>) {
-        for e in n.ends.clone() {
-            tokio::spawn(self.clone().accept(e, n.clone()));
-        }
+        tokio::spawn(self.clone().accept(n.clone()));
         tokio::spawn(self.clone().rounds(Arc::downgrade(n), n.stop.clone()));
-        if !self.local() {
+        if matches!(self.ways(), Ways::All) {
             tokio::spawn(self.clone().listen(n.stop.clone()));
-            if !n.me.quiet {
-                tokio::spawn(open_port(Arc::downgrade(n), n.port, n.stop.clone()));
-            }
         }
     }
     /// Tells the others where this device is, if that changed.
     fn announce(&self, n: &Net) {
-        let (name, at) = (self.name(), n.addresses(self.local()));
+        let (name, at) = (self.name(), n.addresses(&self.ways()));
         let at: Vec<String> = at.iter().map(ToString::to_string).collect();
         let is = self.vault.read(|d| {
             d.devices.is_empty()
@@ -653,9 +485,18 @@ impl Peers {
     }
     /// Calls and dials again and again for as long as somebody is missing.
     async fn rounds(self: Arc<Self>, net: std::sync::Weak<Net>, stop: CancellationToken) {
-        let mut last = 0;
+        let all = matches!(self.ways(), Ways::All);
+        let (mut ticks, mut pause) = (0, 0);
+        let mut place = addresses(0);
         loop {
             let Some(n) = net.upgrade() else { return };
+            let now = addresses(0);
+            if all && now != place {
+                // Android does not tell by itself that the phone went from Wi-Fi to mobile data.
+                place = now;
+                n.end.network_change().await;
+                (ticks, pause) = (0, 0);
+            }
             self.announce(&n);
             let missing: Vec<Device> = self
                 .vault
@@ -664,23 +505,27 @@ impl Peers {
             let missing: Vec<_> =
                 missing.into_iter().filter(|d| !lock(&self.live).contains_key(&d.id)).collect();
             let open = self.open_to_others();
-            if !self.local() && (open || !missing.is_empty()) {
+            if all && (open || !missing.is_empty()) {
                 n.call_out();
             }
-            let round = now() / ROUND;
-            if round != last {
-                last = round;
+            if missing.is_empty() {
+                (ticks, pause) = (0, 0);
+            } else if ticks == 0 {
+                ticks = PAUSES[pause];
+                pause = (pause + 1).min(PAUSES.len() - 1);
                 for d in missing {
                     let at = d.addresses.iter().take(16).filter_map(|a| a.parse().ok()).collect();
                     tokio::spawn(self.clone().meet(d.id, at));
                 }
             }
-            let next = ROUND - now() % ROUND + 20;
-            let wait = Duration::from_millis(if open { next.min(2000) } else { next });
             tokio::select! {
                 () = stop.cancelled() => return,
-                () = n.poke.notified() => last = 0,
-                () = tokio::time::sleep(wait) => {}
+                () = n.poke.notified() => (ticks, pause) = (0, 0),
+                () = tokio::time::sleep(if open { Duration::from_secs(2) } else { TICK }) => {
+                    if !open {
+                        ticks = ticks.saturating_sub(1);
+                    }
+                }
             }
         }
     }
@@ -703,19 +548,20 @@ impl Peers {
                 () = tokio::time::sleep(Duration::from_secs(30)) => continue,
                 r = s.recv_from(&mut b) => r,
             };
-            let Ok((20, from)) = r else {
+            let Ok((22, mut from)) = r else {
                 if r.is_err() {
                     tokio::time::sleep(Duration::from_millis(200)).await;
                 }
                 continue;
             };
-            if &b[..4] != b"ALN1" {
+            if &b[..4] != b"ALN2" {
                 continue;
             }
+            from.set_port(u16::from_be_bytes([b[20], b[21]]));
             let is = |id: &str| tag(id, &b[4..12]) == b[12..20];
             let wanted = lock(&self.calls).iter().find(|(id, _)| is(id)).map(|(_, tx)| tx.clone());
             if let Some(tx) = wanted {
-                let _ = tx.try_send(Way::At(from));
+                let _ = tx.try_send(from);
                 continue;
             }
             let own = self.vault.read(|d| d.devices.iter().find(|x| is(&x.id)).map(|x| x.id.clone()));
@@ -732,7 +578,7 @@ impl Peers {
         if own.as_ref() == Some(&id) || !lock(&self.dialing).insert(id.clone()) {
             return;
         }
-        let r = self.reach(&id, at, Duration::from_secs(8)).await;
+        let r = self.reach(&id, at, Duration::from_secs(20)).await;
         lock(&self.dialing).remove(&id);
         let Ok(c) = r else { return };
         let work = async {
@@ -775,53 +621,49 @@ impl Peers {
         if n.id == id {
             return Err(err("code_own"));
         }
-        let config = client_config(&n.me, id)?;
-        let (tx, mut ways) = mpsc::channel(8);
+        let who = endpoint_id(id).ok_or_else(|| err("code_invalid"))?;
+        let (tx, mut heard) = mpsc::channel(8);
         lock(&self.calls).insert(id.into(), tx);
         let _forget = Expect(self, id.into());
-        let mut known: HashSet<SocketAddr> = HashSet::new();
+        let mut to = EndpointAddr::new(who);
+        if let Ways::Relay(url) = self.ways() {
+            to = to.with_relay_url(url);
+        }
+        for a in at {
+            to = to.with_ip_addr(a);
+        }
         let mut tries = JoinSet::new();
-        let dial = |tries: &mut JoinSet<Result<Connection, SocketAddr>>, a: SocketAddr, wait: bool| {
-            let (n, config) = (n.clone(), config.clone());
+        let dial = |tries: &mut JoinSet<Option<Connection>>, to: EndpointAddr| {
+            let end = n.end.clone();
             tries.spawn(async move {
-                if wait {
-                    tokio::time::sleep(Duration::from_millis(1500)).await;
-                }
-                let e = n.ends.iter().find(|e| e.local_addr().is_ok_and(|l| l.is_ipv4() == a.is_ipv4()));
-                let c = e.ok_or(a)?.connect_with(config, a, "airlink").map_err(|_| a)?;
-                tokio::time::timeout(Duration::from_secs(6), c).await.map_err(|_| a)?.map_err(|_| a)
+                tokio::time::timeout(Duration::from_secs(10), end.connect(to, ALPN)).await.ok()?.ok()
             });
         };
-        for a in at {
-            if known.insert(a) {
-                dial(&mut tries, a, false);
-            }
-        }
+        // The other side may just have started, and nobody knows yet where it is. A new try asks again.
+        let mut again = tokio::time::interval(Duration::from_millis(2500));
         let end = tokio::time::sleep(patience);
         tokio::pin!(end);
         loop {
             tokio::select! {
                 () = &mut end => return Err(err("peer_unreachable")),
                 () = n.stop.cancelled() => return Err(err("cancelled")),
-                Some(w) = ways.recv() => match w {
-                    Way::Came(c) => return Ok(*c),
-                    Way::At(a) => if known.insert(a) && known.len() < 32 {
-                        dial(&mut tries, a, false);
-                    },
-                },
-                Some(r) = tries.join_next() => match r {
-                    Ok(Ok(c)) => return Ok(c),
-                    // A closed network may open once the other side dials too.
-                    Ok(Err(a)) => dial(&mut tries, a, true),
-                    Err(_) => {}
+                Some(a) = heard.recv() => {
+                    if to.addrs.len() < 32 && !to.ip_addrs().any(|x| *x == a) {
+                        to = to.with_ip_addr(a);
+                        dial(&mut tries, to.clone());
+                    }
+                }
+                _ = again.tick() => dial(&mut tries, to.clone()),
+                Some(r) = tries.join_next() => if let Ok(Some(c)) = r {
+                    return Ok(c);
                 },
             }
         }
     }
 
     // ── Being called ──────────────────────────────────────────────────────────
-    async fn accept(self: Arc<Self>, e: Endpoint, n: Arc<Net>) {
-        let (stop, strangers) = (n.stop.clone(), n.strangers.clone());
+    async fn accept(self: Arc<Self>, n: Arc<Net>) {
+        let (e, stop, strangers) = (n.end.clone(), n.stop.clone(), n.strangers.clone());
         drop(n);
         loop {
             let i = tokio::select! {
@@ -834,7 +676,7 @@ impl Peers {
                 continue;
             };
             // The sender of the first packet could be made up. Under load it has to answer first.
-            if strangers.available_permits() < STRANGERS / 2 && !i.remote_address_validated() {
+            if strangers.available_permits() < STRANGERS / 2 && !i.remote_addr_validated() {
                 let _ = i.retry();
                 continue;
             }
@@ -844,18 +686,15 @@ impl Peers {
                 if let Ok(c) = i.accept()
                     && let Ok(Ok(c)) = tokio::time::timeout(limit, c).await
                 {
-                    me.serve(c, Some(place)).await;
+                    me.serve(c, place).await;
                 }
             });
         }
     }
     /// Answers what the other side of a connection begins.
-    pub(crate) async fn serve(
-        self: Arc<Self>,
-        c: Connection,
-        mut place: Option<tokio::sync::OwnedSemaphorePermit>,
-    ) {
-        let Some(id) = peer(&c) else { return Bye::Refused.close(&c) };
+    async fn serve(self: Arc<Self>, c: Connection, place: tokio::sync::OwnedSemaphorePermit) {
+        let mut place = Some(place);
+        let id = peer(&c);
         loop {
             // Whoever does not say what they want is a stranger and has to be quick.
             let limit = Duration::from_secs(if place.is_some() { 10 } else { 86_400 * 365 });
@@ -889,13 +728,6 @@ impl Peers {
                 Hello::Watch { secret, name } => {
                     tokio::spawn(self.clone().watched(c.clone(), id.clone(), secret, name, s, r));
                 }
-                Hello::Call => {
-                    let tx = lock(&self.calls).get(&id).cloned();
-                    let Some(tx) = tx else { return Bye::Refused.close(&c) };
-                    if tx.try_send(Way::Came(Box::new(c.clone()))).is_err() {
-                        return Bye::Refused.close(&c);
-                    }
-                }
             }
         }
     }
@@ -912,7 +744,7 @@ impl Peers {
         let secret = random::<16>();
         *lock(&self.pairing) = Some(Pairing { secret, until: std::time::Instant::now() + PAIR_TIME });
         n.poke.notify_one();
-        Ok(Ticket { id: n.id.clone(), secret, addresses: n.addresses(self.local()) }.text("pair"))
+        Ok(Ticket { id: n.id.clone(), secret, addresses: n.addresses(&self.ways()) }.text("pair"))
     }
     pub fn uninvite(&self) {
         *lock(&self.pairing) = None;
@@ -963,10 +795,10 @@ impl Peers {
     pub async fn join(self: &Arc<Self>, code: &str) -> Result<String> {
         let t = Ticket::parse(code, "pair")?;
         for again in [false, true] {
-            let c = self.reach(&t.id, t.addresses.clone(), Duration::from_secs(20)).await?;
+            let c = self.reach(&t.id, t.addresses.clone(), Duration::from_secs(45)).await?;
             let n = self.net().await?;
             let (mut s, mut r) = c.open_bi().await.map_err(|e| fail("connection_lost", e))?;
-            let at = n.addresses(self.local());
+            let at = n.addresses(&self.ways());
             let device = Device {
                 id: n.id.clone(),
                 name: self.name(),
@@ -1048,46 +880,21 @@ impl Peers {
         self.stop().await;
         self.resume().await
     }
-    pub async fn view(&self) -> Result<Value> {
-        let net = self.net.lock().await.clone();
+    pub fn view(&self) -> Result<Value> {
         let (me, quiet) = self.vault.read(|d| (own_id(&d.me), d.me.quiet))?;
+        let live = lock(&self.live);
         Ok(json!({
             "me": me,
             "name": self.name(),
-            "live": lock(&self.live).keys().collect::<Vec<_>>(),
+            "live": live.keys().collect::<Vec<_>>(),
+            "relayed": live.iter().filter(|(_, l)| relayed(&l.conn)).map(|(id, _)| id).collect::<Vec<_>>(),
             "router": !quiet,
-            "open": net.is_some_and(|n| lock(&n.outside).is_some()),
         }))
-    }
-    /// The other side could not come through and sent back where it is. From now on this side dials too.
-    pub fn answer(self: &Arc<Self>, code: &str) -> Result<()> {
-        let t = Ticket::parse(code, "reply")?;
-        let secret = hex::encode(t.secret);
-        let known = self.shares.has(&secret)
-            || lock(&self.pairing).as_ref().is_some_and(|p| same(&p.secret, &secret));
-        if !known {
-            return Err(err("code_expired"));
-        }
-        let me = self.clone();
-        tokio::spawn(async move {
-            let Ok(c) = me.reach(&t.id, t.addresses, Duration::from_secs(120)).await else { return };
-            let Ok((mut s, _r)) = c.open_bi().await else { return };
-            if hello(&mut s, &Hello::Call).await.is_ok() {
-                me.serve(c, None).await;
-            }
-        });
-        Ok(())
-    }
-    /// The code that [`Peers::answer`] of the other side takes.
-    pub async fn reply(self: &Arc<Self>, code: &str) -> Result<String> {
-        let t = Ticket::parse(code, "pair").or_else(|_| Ticket::parse(code, "watch"))?;
-        let n = self.net().await?;
-        Ok(Ticket { id: n.id.clone(), secret: t.secret, addresses: n.addresses(self.local()) }.text("reply"))
     }
     pub(crate) async fn ticket(self: &Arc<Self>, secret: [u8; 16]) -> Result<Ticket> {
         let n = self.net().await?;
         n.poke.notify_one();
-        Ok(Ticket { id: n.id.clone(), secret, addresses: n.addresses(self.local()) })
+        Ok(Ticket { id: n.id.clone(), secret, addresses: n.addresses(&self.ways()) })
     }
 
     // ── Keeping the same ──────────────────────────────────────────────────────
@@ -1110,7 +917,7 @@ impl Peers {
         mut r: RecvStream,
         mut first: Option<tokio::sync::oneshot::Sender<()>>,
     ) -> Result<()> {
-        let id = peer(c).ok_or_else(|| err("connection_lost"))?;
+        let id = peer(c);
         let own = self.net().await?.id.clone();
         {
             // Both may have dialed at the same time. Of two connections, both ends keep the same one.
@@ -1191,9 +998,20 @@ impl Peers {
                 }
             }
         };
+        // A connection often starts over a relay and soon finds a direct way.
+        let way = async {
+            let (mut paths, mut was) = (c.paths_stream(), relayed(c));
+            while paths.next().await.is_some() {
+                if std::mem::replace(&mut was, relayed(c)) != was {
+                    (self.asker.emit)(Event::Devices);
+                }
+            }
+            std::future::pending::<()>().await;
+        };
         let r = tokio::select! {
             r = work => r,
             _ = c.closed() => Ok(()),
+            () = way => Ok(()),
         };
         reader.abort();
         {
@@ -1233,10 +1051,11 @@ mod tests {
     }
     #[test]
     fn a_key_is_a_name() {
-        let me = Me { seed: "07".repeat(32), ..Default::default() };
-        // From an independent implementation of Ed25519
-        assert_eq!(own_id(&me).unwrap().len(), 64);
-        assert_eq!(own_id(&me), own_id(&me));
+        // The first test of RFC 8032
+        let seed = "9d61b19deffd5a60ba844af492ec2cc44449c5697b326919703bac031cae7f60".into();
+        let id = own_id(&Me { seed, ..Default::default() }).unwrap();
+        assert_eq!(id, "d75a980182b10ab7d54bfed3c964073a0ee172f3daa62325af021a68f707511a");
+        assert!(endpoint_id(&id).is_some());
         assert!(own_id(&Me::default()).is_none());
     }
     #[test]

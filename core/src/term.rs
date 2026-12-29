@@ -29,8 +29,6 @@ pub enum Note {
     Link {
         link: &'static str,
     },
-    /// The one who shares a terminal cannot be reached yet.
-    Far,
     /// Waiting for the one who shares it to agree
     Asked,
     /// Somebody else decides about the size of this terminal.

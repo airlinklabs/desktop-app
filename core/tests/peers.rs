@@ -1,8 +1,9 @@
-//! Several devices on this computer that find each other without any server.
+//! Several devices on this computer that find each other.
 
 use airlink_desktop_core::app::{App, HostInput};
 use airlink_desktop_core::ask::{Answer, Event, Kind};
 use airlink_desktop_core::error::{Result, err};
+use airlink_desktop_core::peers::Ways;
 use airlink_desktop_core::term::{In, Note, Out, Sink};
 use airlink_desktop_core::vault::KeyStore;
 use std::sync::{Arc, Mutex};
@@ -37,7 +38,7 @@ fn device(name: &str) -> Dev {
     let app = App::new(dir.path().join("data"), dir.path().join("cache"), Box::<Memory>::default(), emit);
     app.vault.start().unwrap();
     app.peers.set_name(name.into());
-    app.peers.set_loopback();
+    app.peers.set_ways(Ways::Loopback);
     Dev { app, events, _dir: dir }
 }
 impl Dev {
@@ -112,7 +113,7 @@ async fn devices_keep_the_same() {
     a.has(&["four", "one", "two"]).await;
     c.has(&["four", "one", "two"]).await;
     // A lost device is taken out: it gets nothing any more, and learns it as soon as it comes back.
-    let lost = b.app.peers.view().await.unwrap()["me"].as_str().unwrap().to_owned();
+    let lost = b.app.peers.view().unwrap()["me"].as_str().unwrap().to_owned();
     b.app.peers.stop().await;
     a.app.peers.remove(&lost).await.unwrap();
     until("two devices", || a.devices() == 2 && c.devices() == 2).await;
@@ -196,25 +197,45 @@ async fn a_guest_sees_a_terminal() {
     // The guest never got anything else.
     assert!(friend.names().is_empty() && friend.devices() == 0);
 }
-/// Nobody comes through to the one who shares, for example behind the router of a mobile network.
+/// Every network in between is closed, so only a relay leads from one to the other.
 #[tokio::test(flavor = "multi_thread")]
-async fn the_way_back() {
-    use airlink_desktop_core::peers::Ticket;
-    let (mut a, friend) = (device("PC"), device("Friend"));
+async fn a_relay_helps_out() {
+    let mut config = iroh_relay::server::ServerConfig::default();
+    config.relay = Some(iroh_relay::server::RelayConfig::new(([127, 0, 0, 1], 0)));
+    let relay = iroh_relay::server::Server::spawn(config).await.unwrap();
+    let url = format!("http://{}", relay.http_addr().unwrap());
+    let (mut a, b, friend) = (device("PC"), device("Phone"), device("Friend"));
+    for d in [&a, &b, &friend] {
+        d.app.peers.set_ways(Ways::Relay(url.parse().unwrap()));
+    }
+    a.host("one").await;
+    b.app.peers.join(&a.app.peers.invite().await.unwrap()).await.unwrap();
+    b.has(&["one"]).await;
+    let v = a.app.peers.view().unwrap();
+    assert_eq!((v["live"].as_array().unwrap().len(), v["relayed"].as_array().unwrap().len()), (1, 1));
     let (id, code) = a.app.peers.share(80, 24).await.unwrap();
-    let t = Ticket::parse(&code, "watch").unwrap();
-    let blind = Ticket { addresses: vec!["127.0.0.1:9".parse().unwrap()], ..t }.text("watch");
     let (sink, mut rx) = screen();
-    friend.app.open_guest(blind.clone(), sink).unwrap();
-    let back = friend.app.peers.reply(&blind).await.unwrap();
-    a.app.peers.answer(&back).unwrap();
+    friend.app.open_guest(code, sink).unwrap();
     asked(&mut a, Some("write")).await;
     a.event(|e| matches!(e, Event::Guest { state: "joined", write: true, .. }).then_some(())).await;
     a.app.peers.shares.data(&id, b"found", true);
     sees(&mut rx, "found").await;
-    // A code that belongs to nothing makes this device dial nobody.
-    a.app.peers.shares.stop(&id);
-    assert!(a.app.peers.answer(&back).unwrap_err().is("code_expired"));
+}
+/// With the public servers, and only the key in the code: `cargo test -- --ignored over_the_internet`
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs the internet"]
+async fn over_the_internet() {
+    use airlink_desktop_core::peers::Ticket;
+    let (a, b) = (device("PC"), device("Phone"));
+    for d in [&a, &b] {
+        d.app.peers.set_ways(Ways::All);
+    }
+    a.host("one").await;
+    let t = Ticket::parse(&a.app.peers.invite().await.unwrap(), "pair").unwrap();
+    let start = std::time::Instant::now();
+    b.app.peers.join(&Ticket { addresses: vec![], ..t }.text("pair")).await.unwrap();
+    b.has(&["one"]).await;
+    println!("{:?} {}", start.elapsed(), a.app.peers.view().unwrap());
 }
 /// Whoever has neither a code nor belongs to the devices gets nothing.
 #[tokio::test(flavor = "multi_thread")]

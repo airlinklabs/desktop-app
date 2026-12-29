@@ -10,7 +10,7 @@ SSH, files, port forwarding and the consoles of [Airlink](https://github.com/pik
 - **Arrange by dragging:** drag a host, server, folder, tab or pane to any side of another pane. Up to eight per tab, any mix of terminals, consoles, files and editors
 - **Port forwarding** to here, to the server, or as a SOCKS5 proxy
 - **Airlink:** connect a panel once in the browser. Then the consoles, files and power of servers and websites work without signing in again. Everything stands on one page with your SSH hosts. Drag a server or files from the panel in the browser into the window, and let the panel open files in the editor of your computer. Virtual machines are found by themselves and sign in with your key or password
-- **All devices the same:** scan a QR code with the phone, and hosts, keys, snippets and panels stay in step on every device. Directly between them, without an account or a server
+- **All devices the same:** scan a QR code with the phone, and hosts, keys, snippets and panels stay in step on every device. From device to device, encrypted and without an account
 - **Share a terminal:** give somebody a code, and they see your SSH session, local terminal or server console. You decide whether they may type, and end it with one click. They never get your login
 - **Share a host:** an encrypted code with a password adds a host with its login to somebody else's app
 - **Up to date:** new versions are loaded in the background and installed when you close the app. A phone asks first
@@ -21,17 +21,11 @@ SSH, files, port forwarding and the consoles of [Airlink](https://github.com/pik
 
 Take the newest file from the [releases](https://github.com/airlinklabs/desktop-app/releases/latest): `-setup.exe` for Windows, `.dmg` for macOS, `.AppImage`, `.deb` or `.rpm` for Linux, `.apk` for Android 11 and newer. Later versions come by themselves.
 
-## Devices without a server
+## Between devices
 
-Devices and guests connect directly. That decides what works where:
+Devices and guests find each other in every network: the same Wi-Fi, another one, mobile data. Both open a way through their routers and talk directly. Where no direct way exists, as between some mobile networks, a relay passes on what they send.
 
-| Where both are                    | Does it work                                                                               |
-| --------------------------------- | ------------------------------------------------------------------------------------------ |
-| Same Wi-Fi, same network or a VPN | Yes, unless the network keeps its devices apart, as guest Wi-Fi often does                 |
-| Over the internet                 | Often: with IPv6 on both sides, or when a router opens a port with UPnP                    |
-| Two closed networks, mobile data  | Often not. Devices catch up as soon as they are in the same network and both apps are open |
-
-If a code does not lead to the other side, the app shows an answer to send back. Then both sides try at the same time.
+Everything is encrypted from device to device. The relays and the directory that finds a device by its key are public servers of the makers of [iroh](https://www.iroh.computer). They see keys and IP addresses of devices, and never the content. They are free, slower than a direct way, and come without a promise that they always run. In the same network, Airlink does not need them.
 
 A device that is removed gets no more changes, but keeps what it has. The same is true for a shared host: only a new login on the server locks somebody out.
 

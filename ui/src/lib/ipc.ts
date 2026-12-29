@@ -84,9 +84,10 @@ export interface Around {
   me: string | null
   name: string
   live: string[]
-  /** Whether the router may be asked for an open port, and whether it opened one */
+  /** Those of them that no direct way leads to, so a relay passes on the encrypted data */
+  relayed: string[]
+  /** Whether the router may be asked for an open port */
   router: boolean
-  open: boolean
 }
 export interface Saved {
   masterPassword: boolean
@@ -178,7 +179,6 @@ export type Note =
   | { t: 'live' }
   | { t: 'console'; message: any }
   | { t: 'link'; link: 'connecting' | 'direct' | 'relay' | 'offline' }
-  | { t: 'far' }
   | { t: 'asked' }
   | { t: 'size'; cols: number; rows: number }
   | { t: 'write'; on: boolean }
