@@ -26,7 +26,10 @@ fn run(what: &str, args: Value) -> Result<Value> {
 }
 pub async fn call(_: &Arc<App>, what: String, args: Value) -> Result<Value> {
     // The key stays between the vault and the key store.
-    if !matches!(what.as_str(), "files" | "askFiles" | "busy" | "share" | "open" | "look" | "home" | "settings") {
+    if !matches!(
+        what.as_str(),
+        "files" | "askFiles" | "busy" | "share" | "open" | "look" | "home" | "settings"
+    ) {
         return Err(fail("unsupported", what));
     }
     tauri::async_runtime::spawn_blocking(move || run(&what, args)).await.map_err(|e| fail("io", e))?
