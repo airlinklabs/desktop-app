@@ -358,6 +358,7 @@ function Open() {
   const tab = s.tabs.find((x) => x.id === s.current)
   const now = tab ? s.panes[tab.active] : undefined
   const all = s.tabs.flatMap((x) => leaves(x.root)).map((id) => s.panes[id]!)
+  if (!all.length) return null
   return (
     <Menu
       trigger={

@@ -221,8 +221,8 @@ pub fn local(_: &Arc<Sessions>, _: (u16, u16), _: Sink) -> Result<String> {
 /// A shell on this computer.
 #[cfg(not(target_os = "android"))]
 pub fn local(sessions: &Arc<Sessions>, size: (u16, u16), sink: Sink) -> Result<String> {
-    use std::io::{Read, Write};
     use portable_pty::{CommandBuilder, PtySize, native_pty_system};
+    use std::io::{Read, Write};
     let bad = |e: &dyn std::fmt::Display| fail("local_shell", e);
     let dim = |(cols, rows): (u16, u16)| PtySize { rows, cols, pixel_width: 0, pixel_height: 0 };
     let pty = native_pty_system().openpty(dim(size)).map_err(|e| bad(&e))?;

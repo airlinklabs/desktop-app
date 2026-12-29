@@ -277,12 +277,15 @@ mod tests {
     #[test]
     fn one_of_each() {
         let mut d = Data::default();
-        let panel = |id: &str| Panel { id: id.into(), url: "https://p".into(), user: "u".into(), ..Default::default() };
-        d.panels = vec![panel("b"), panel("a")];
-        let vm = |id: &str, p: &str| Host {
-            link: Some(Link { panel: p.into(), vm: "v".into() }),
-            ..host(id, "")
+        let panel = |id: &str| Panel {
+            id: id.into(),
+            url: "https://p".into(),
+            user: "u".into(),
+            ..Default::default()
         };
+        d.panels = vec![panel("b"), panel("a")];
+        let vm =
+            |id: &str, p: &str| Host { link: Some(Link { panel: p.into(), vm: "v".into() }), ..host(id, "") };
         d.hosts = vec![vm("2", "a"), vm("1", "b"), Host { jump: Some("2".into()), port: 5, ..host("3", "") }];
         d.forwards = vec![Forward { id: "f".into(), host: "2".into(), ..Default::default() }];
         tidy(&mut d);

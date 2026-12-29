@@ -35,7 +35,12 @@ pub fn parse(link: &str) -> Option<AppLink> {
         && plain(name, b".-")
         && (20..=100).contains(&ticket.len())
         && plain(ticket, b"_-");
-    ok.then(|| AppLink { host: host.to_ascii_lowercase(), ticket: ticket.into(), connect, code: String::new() })
+    ok.then(|| AppLink {
+        host: host.to_ascii_lowercase(),
+        ticket: ticket.into(),
+        connect,
+        code: String::new(),
+    })
 }
 
 #[cfg(test)]
@@ -45,7 +50,15 @@ mod tests {
     fn only_what_a_panel_makes() {
         let t = "abcdefghij_KLMNOPQRS-0123";
         let l = parse(&format!("airlink://Panel.example.com:8443/{t}")).unwrap();
-        assert_eq!(l, AppLink { host: "panel.example.com:8443".into(), ticket: t.into(), connect: false, code: String::new() });
+        assert_eq!(
+            l,
+            AppLink {
+                host: "panel.example.com:8443".into(),
+                ticket: t.into(),
+                connect: false,
+                code: String::new()
+            }
+        );
         assert!(parse(&format!("airlink://10.0.0.1/connect/{t}/")).unwrap().connect);
         assert!(parse("airlink://pair/AQ").unwrap().code.ends_with("AQ"));
         for bad in [

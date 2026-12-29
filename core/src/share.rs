@@ -194,9 +194,9 @@ impl Peers {
         let _ = tokio::select! { r = output => r, r = input => r };
         let left = {
             let mut all = lock(&self.shares.0);
-            let mine = all.get_mut(&id).filter(|x| {
-                x.out.as_ref().is_none_or(|(o, _)| o.stable_id() == c.stable_id())
-            });
+            let mine = all
+                .get_mut(&id)
+                .filter(|x| x.out.as_ref().is_none_or(|(o, _)| o.stable_id() == c.stable_id()));
             mine.map(|x| x.out = None).is_some()
         };
         if c.close_reason().is_none() {

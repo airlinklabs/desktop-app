@@ -87,7 +87,10 @@ async fn devices_keep_the_same() {
     let code = a.app.peers.invite().await.unwrap();
     assert!(a.app.peers.join(&code).await.unwrap_err().is("code_own"));
     assert_eq!(b.app.peers.join(&code).await.unwrap(), "PC");
-    assert_eq!(a.event(|e| if let Event::Paired { name } = e { Some(name.clone()) } else { None }).await, "Phone");
+    assert_eq!(
+        a.event(|e| if let Event::Paired { name } = e { Some(name.clone()) } else { None }).await,
+        "Phone"
+    );
     a.has(&["one", "two"]).await;
     b.has(&["one", "two"]).await;
     // A code works once.
@@ -182,7 +185,8 @@ async fn a_guest_sees_a_terminal() {
     a.app.peers.shares.set_write(&id, true);
     sees(&mut rx, "\"on\":true").await;
     friend.app.sessions.send(&term, In::Data("ls".into())).await.unwrap();
-    let typed = a.event(|e| if let Event::GuestInput { data, .. } = e { Some(data.clone()) } else { None }).await;
+    let typed =
+        a.event(|e| if let Event::GuestInput { data, .. } = e { Some(data.clone()) } else { None }).await;
     assert_eq!(typed, "ls");
     // One call ends it, and the code is worth nothing any more.
     a.app.peers.shares.stop(&id);

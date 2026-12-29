@@ -714,7 +714,7 @@ export function PageHeader({
   return (
     <header className="col-span-full mb-6 flex flex-wrap items-center gap-x-4 gap-y-3">
       {icon}
-      <div className="min-w-0 flex-1">
+      <div className={clsx('min-w-0 flex-1', description && 'basis-64')}>
         <h1>{title}</h1>
         {description && <p className="mt-0.5 text-dim">{description}</p>}
       </div>

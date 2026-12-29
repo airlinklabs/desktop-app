@@ -73,7 +73,7 @@ dependencies = [
 
 [[package]]
 name = "airlink-desktop"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "airlink-desktop-core",
  "airlink-desktop-drop",
@@ -94,7 +94,7 @@ dependencies = [
 
 [[package]]
 name = "airlink-desktop-core"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "argon2",
  "async-trait",
@@ -132,7 +132,7 @@ dependencies = [
 
 [[package]]
 name = "airlink-desktop-drop"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "gtk",
  "objc2",

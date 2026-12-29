@@ -140,32 +140,32 @@ impl App {
         // Left behind by an app that was ended the hard way
         let _ = std::fs::remove_dir_all(&cache);
         Arc::new_cyclic(|app: &std::sync::Weak<Self>| {
-        let app = app.clone();
-        let emit: Emit = Arc::new(move |e| match e {
-            Event::Merged(keys) => {
-                if let Some(a) = app.upgrade() {
-                    a.merged(&keys);
+            let app = app.clone();
+            let emit: Emit = Arc::new(move |e| match e {
+                Event::Merged(keys) => {
+                    if let Some(a) = app.upgrade() {
+                        a.merged(&keys);
+                    }
                 }
+                e => emit(e),
+            });
+            let asker = Arc::new(Asker::new(emit.clone()));
+            let home = dirs::home_dir().map(|h| h.join(".ssh"));
+            let ssh = Arc::new(Ssh::new(vault.clone(), asker.clone(), home));
+            Self {
+                peers: crate::peers::Peers::new(vault.clone(), asker.clone(), device()),
+                forwards: Arc::new(Forwards::new(ssh.clone(), emit)),
+                transfers: Arc::new(Transfers::new(asker.clone())),
+                sessions: Arc::default(),
+                sftp: Mutex::default(),
+                panels: Mutex::default(),
+                linking: Mutex::default(),
+                links: Mutex::default(),
+                cache,
+                vault,
+                asker,
+                ssh,
             }
-            e => emit(e),
-        });
-        let asker = Arc::new(Asker::new(emit.clone()));
-        let home = dirs::home_dir().map(|h| h.join(".ssh"));
-        let ssh = Arc::new(Ssh::new(vault.clone(), asker.clone(), home));
-        Self {
-            peers: crate::peers::Peers::new(vault.clone(), asker.clone(), device()),
-            forwards: Arc::new(Forwards::new(ssh.clone(), emit)),
-            transfers: Arc::new(Transfers::new(asker.clone())),
-            sessions: Arc::default(),
-            sftp: Mutex::default(),
-            panels: Mutex::default(),
-            linking: Mutex::default(),
-            links: Mutex::default(),
-            cache,
-            vault,
-            asker,
-            ssh,
-        }
         })
     }
     /// Another device changed these things. What still runs with the old state ends.

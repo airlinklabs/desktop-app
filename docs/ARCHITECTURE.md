@@ -1,19 +1,29 @@
 # How Airlink Desktop is built
 
-| Part    | What it does                                                                                                   |
-| ------- | -------------------------------------------------------------------------------------------------------------- |
-| `core/` | Everything that matters: vault, SSH, files, transfers, forwards, panels. No window, tested on its own          |
-| `drop/` | Links that are dragged over from a browser. The only crate with `unsafe` code, for the drop targets of Windows |
-| `app/`  | The window (Tauri). Makes the core callable and asks the system for files, clipboard and dragging              |
-| `ui/`   | The interface in React. `ui/src/panel` holds parts, colors and texts that come from the Airlink panel          |
+| Part    | What it does                                                                                                                                      |
+| ------- | ------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `core/` | Everything that matters: vault, SSH, files, transfers, forwards, panels. No window, tested on its own                                             |
+| `drop/` | Links that are dragged over from a browser. The only crate with `unsafe` code, for the drop targets of Windows                                    |
+| `app/`  | The window (Tauri), and in `app/gen/android` what only a phone has. Makes the core callable and asks the system for files, clipboard and dragging |
+| `ui/`   | The interface in React. `ui/src/panel` holds parts, colors and texts that come from the Airlink panel                                             |
 
-The interface only calls the commands in `app/src/main.rs` and hears the event `core`. Output of terminals goes through a channel; the interface confirms what it has drawn, so a fast program cannot fill the memory.
+The interface only calls the commands in `app/src/lib.rs` and hears the event `core`. Output of terminals goes through a channel; the interface confirms what it has drawn, so a fast program cannot fill the memory.
 
 **Places.** Files exist in three kinds of places behind one trait (`core/src/files`): this computer, SFTP, and servers of a panel. A transfer reads from any and writes to any, six files at once and with 12 in all. Files are written next to the target and take its place in one step. Within one place a move is a rename.
 
 **SSH.** One connection per host carries all its terminals, files and forwards. Jump hosts are connections of their own. Keys that a server shows are remembered; an unknown one is asked about, a changed one stops the connection.
 
 **Panels.** The app asks the panel for a code, and somebody who is signed in agrees in the browser. The key comes back only to the app that knows the secret behind the request. It allows the console, power and files of own servers and reaching own virtual machines, nothing else, and is valid for a year. Consoles and files go directly to the node if it can be reached, and through the panel otherwise. For a virtual machine behind NAT the app uses its forward to port 22 and creates one if there is none.
+
+**Devices.** `core/src/peers.rs` connects devices over QUIC. Every device has a key of its own (Ed25519), and both sides prove theirs, so there are no certificates and no names. The code of a pairing holds the key of the device, its addresses and a secret that works once and for five minutes. Devices find each other with a small signal in the local network, over the addresses they had before, IPv6, and a port that the router opens. Without a server nobody can tell them each other's new addresses, so both dial at the same moments of the clock, which opens many firewalls.
+
+**In step.** `core/src/sync.rs` gives every host, key, snippet, forward, panel and device a stamp. The newer one wins, and removed things leave a mark, so they do not come back from a device that was away. Settings of the window, known hosts of others and the master password stay on each device.
+
+**Shared terminals.** The app of the owner sends what the terminal shows, first as a picture and then as it comes (`core/src/share.rs`, `ui/src/lib/share.ts`). The guest is connected to that app only, never to the server. Whether input counts is decided in the core of the owner. A code is bound to the first device that uses it, and every visit is asked about.
+
+**Shared hosts.** `core/src/pass.rs` seals a host with a password that the app makes (60 bits, Argon2id, XChaCha20-Poly1305). The code needs no connection and never expires.
+
+**Android.** The core is the same. `phone.rs` and `PhonePlugin.kt` do what needs the system: the key of the vault in the Android Keystore, access to files, sharing a text, and a notice that keeps connections open in the background. There is no local terminal, and files open in other apps.
 
 ## What protects the data
 
@@ -25,6 +35,10 @@ The interface only calls the commands in `app/src/main.rs` and hears the event `
 | A server sends bad file names              | Names are checked before anything is written here. Links to folders are not followed                                                         |
 | Output of a server attacks the window      | Strict content policy without foreign scripts. Links open only after a click and only as http or https                                       |
 | The window is taken over                   | It can call only the commands of the app. Private keys and passwords never go to the interface                                               |
+| Somebody sees a pairing code               | It works once and for five minutes, and shows who was added. It opens everything, so the app says to show it to nobody                       |
+| Somebody intercepts a shared host          | Without the password, which is told another way, the code can only be guessed at the price of Argon2id                                       |
+| A guest of a terminal sends input          | It is dropped in the core unless the owner allows typing. Closing the pane or one click ends the visit                                       |
+| Somebody in the network listens            | They see that two devices talk, not what. The signal in the local network holds no name and changes                                          |
 | A program opens a downloaded file          | Files that could run something are never opened by the app                                                                                   |
 
 **Panes.** A tab is a tree of panes with dividers (`ui/src/lib/tabs.ts`), and all steps on it are pure functions. `lib/dock.ts` carries something over the window and decides on which side it goes. Files have their own dragging in `lib/drag.ts`, because they are copied and not opened. `lib/things.tsx` lists all hosts, servers, websites and machines with their icons and ways to open them, for every place that shows them.

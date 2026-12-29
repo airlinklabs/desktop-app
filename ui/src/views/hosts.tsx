@@ -335,7 +335,8 @@ function Add({ close, edit }: { close: () => void; edit: (h: Partial<Host>) => v
       className="flex items-center gap-3 rounded-lg border p-3 text-start transition-colors hover:border-edge hover:bg-raise"
       onClick={() => {
         close()
-        void run()
+        // This dialog gives the focus back to the button that opened it. Whatever opens next has to come after.
+        setTimeout(run)
       }}
     >
       <span className="grid size-10 flex-none place-items-center rounded-lg bg-raise [&>svg]:size-5">

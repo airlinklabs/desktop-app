@@ -262,7 +262,8 @@ impl Ticket {
     pub fn parse(text: &str, kind: &str) -> Result<Self> {
         let text: String = text.split_whitespace().collect();
         let read = || {
-            let b = B64.decode(text.strip_prefix(&format!("airlink://{kind}/"))?.trim_end_matches('/')).ok()?;
+            let b =
+                B64.decode(text.strip_prefix(&format!("airlink://{kind}/"))?.trim_end_matches('/')).ok()?;
             let (&[1], b) = b.split_first_chunk::<1>()? else { return None };
             let (id, b) = b.split_first_chunk::<32>()?;
             let (secret, mut b) = b.split_first_chunk::<16>()?;
@@ -413,7 +414,11 @@ fn global(ip: IpAddr) -> bool {
     match ip {
         IpAddr::V4(i) => {
             let [a, b, ..] = i.octets();
-            !(i.is_private() || i.is_loopback() || i.is_link_local() || i.is_unspecified() || i.is_multicast())
+            !(i.is_private()
+                || i.is_loopback()
+                || i.is_link_local()
+                || i.is_unspecified()
+                || i.is_multicast())
                 && !(a == 100 && (64..128).contains(&b))
         }
         IpAddr::V6(i) => i.segments()[0] & 0xe000 == 0x2000,
@@ -606,11 +611,11 @@ impl Peers {
         for e in n.ends.clone() {
             tokio::spawn(self.clone().accept(e, n.clone()));
         }
-        tokio::spawn(self.clone().rounds(Arc::downgrade(&n), n.stop.clone()));
+        tokio::spawn(self.clone().rounds(Arc::downgrade(n), n.stop.clone()));
         if !self.local() {
             tokio::spawn(self.clone().listen(n.stop.clone()));
             if !n.me.quiet {
-                tokio::spawn(open_port(Arc::downgrade(&n), n.port, n.stop.clone()));
+                tokio::spawn(open_port(Arc::downgrade(n), n.port, n.stop.clone()));
             }
         }
     }
@@ -927,9 +932,8 @@ impl Peers {
         }
         {
             let mut p = lock(&self.pairing);
-            let ok = p
-                .as_ref()
-                .is_some_and(|p| p.until > std::time::Instant::now() && same(&p.secret, &secret));
+            let ok =
+                p.as_ref().is_some_and(|p| p.until > std::time::Instant::now() && same(&p.secret, &secret));
             if !ok {
                 return Bye::Expired.close(&c);
             }
@@ -997,9 +1001,9 @@ impl Peers {
             });
             // The list should be there when the person sees that it worked.
             let _ = tokio::time::timeout(Duration::from_secs(10), first).await;
-            return self.vault.read(|d| {
-                d.devices.iter().find(|x| x.id == id).map(|x| x.name.clone()).unwrap_or_default()
-            });
+            return self
+                .vault
+                .read(|d| d.devices.iter().find(|x| x.id == id).map(|x| x.name.clone()).unwrap_or_default());
         }
         Err(err("device_removed"))
     }
@@ -1144,8 +1148,7 @@ impl Peers {
                     Bye::Removed.close(c);
                     return Ok(());
                 }
-                let news: Items =
-                    all.into_iter().filter(|(k, i)| sync::beats(k, i, there.get(k))).collect();
+                let news: Items = all.into_iter().filter(|(k, i)| sync::beats(k, i, there.get(k))).collect();
                 if !news.is_empty() {
                     send(&mut s, 2, &serde_json::to_vec(&news)?).await?;
                     there.extend(news);

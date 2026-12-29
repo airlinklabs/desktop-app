@@ -170,11 +170,7 @@ mod tests {
             port: 22,
             ..Default::default()
         };
-        a.hosts.push(Host {
-            password: Some("hunter2".into()),
-            jump: Some("j".into()),
-            ..h("h", "10.0.0.5")
-        });
+        a.hosts.push(Host { password: Some("hunter2".into()), jump: Some("j".into()), ..h("h", "10.0.0.5") });
         a.hosts.push(Host { key: Some(k.id.clone()), ..h("j", "gate.example") });
         a.hosts.push(h("other", "secret.example"));
         a.known.push(Known { host: "10.0.0.5:22".into(), key: "k".into(), ..Default::default() });

@@ -236,11 +236,21 @@ fn id(s: &str) -> Result<&str> {
 #[serde(tag = "kind", rename_all = "camelCase")]
 enum Target {
     Local,
-    Host { id: String },
-    Serial { panel: String, vm: String },
-    Console { panel: String, id: String },
+    Host {
+        id: String,
+    },
+    Serial {
+        panel: String,
+        vm: String,
+    },
+    Console {
+        panel: String,
+        id: String,
+    },
     /// A terminal that somebody shares
-    Guest { code: String },
+    Guest {
+        code: String,
+    },
 }
 #[tauri::command]
 async fn term_open(

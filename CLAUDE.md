@@ -9,6 +9,7 @@ SSH client with Airlink built in. Rust core (`core/`), Tauri window (`app/`), Re
 - `cargo test && cargo clippy --all-targets -- -D warnings`: the tests in `core/tests` need `/usr/sbin/sshd`
 - `pnpm i18n`: collect texts after changing one, then translate the new ones in `ui/locales/de.json`
 - `pnpm tauri dev`, `pnpm tauri build`
+- `pnpm tauri android build --debug --target x86_64 --apk` for an emulator, `--target aarch64` for phones. Its files in `app/gen/android` are written by hand, except `*/generated` and what `.gitignore` there names
 
 `AIRLINK_PROFILE=name` keeps the data of a test apart from the real one.
 
