@@ -10,7 +10,7 @@ export function parent(p: string) {
   const s = p.replace(/\/+$/, '')
   const i = s.lastIndexOf('/')
   // Above a drive there is the list of all drives.
-  if (i < 0) return /^[A-Za-z]:$/.test(s) ? '/' : ''
+  if (i < 0) return p.startsWith('/') || /^[A-Za-z]:$/.test(s) ? '/' : ''
   return i === 0 ? '/' : s.slice(0, i)
 }
 /** The folders of a path, for the address bar. */

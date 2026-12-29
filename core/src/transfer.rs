@@ -4,7 +4,7 @@ use crate::ask::{Asker, Event, Kind as Ask};
 use crate::error::{Error, Result, err};
 use crate::files::{Body, Entry, Fs, Kind, Meta, Place, Progress, part};
 use crate::util::{base, id, join, local_name, lock, now, parent};
-use futures_util::StreamExt;
+use futures_util::{FutureExt, StreamExt};
 use serde::Serialize;
 use serde_json::json;
 use std::collections::{HashMap, HashSet, VecDeque};
@@ -39,6 +39,8 @@ pub struct Problem {
 pub struct View {
     pub id: String,
     pub label: String,
+    /// Whether more than this one was picked.
+    pub more: bool,
     pub from: Place,
     pub to: Place,
     pub target: String,
@@ -126,6 +128,7 @@ impl Transfers {
         let view = View {
             id: id(),
             label,
+            more: r.paths.len() > 1,
             from: r.from.0.clone(),
             to: r.to.0.clone(),
             target: r.dir.clone(),
@@ -147,7 +150,10 @@ impl Transfers {
         let all = self.clone();
         let task = tokio::spawn(async move {
             let done = Arc::new(AtomicU64::new(0));
-            let work = all.work(&r, &shared, &stop, &done);
+            // A mistake in here must not leave a transfer that never ends.
+            let work = std::panic::AssertUnwindSafe(all.work(&r, &shared, &stop, &done))
+                .catch_unwind()
+                .map(|x| x.unwrap_or_else(|_| Err(err("internal"))));
             tokio::pin!(work);
             let mut tick = tokio::time::interval(Duration::from_millis(200));
             let mut past: VecDeque<u64> = VecDeque::new();

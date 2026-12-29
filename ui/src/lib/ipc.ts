@@ -85,6 +85,7 @@ export interface Saved {
 export interface Transfer {
   id: string
   label: string
+  more: boolean
   from: Place
   to: Place
   target: string

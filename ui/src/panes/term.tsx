@@ -2,11 +2,11 @@ import { readText, writeText } from '@tauri-apps/plugin-clipboard-manager'
 import { FitAddon } from '@xterm/addon-fit'
 import { SearchAddon } from '@xterm/addon-search'
 import { WebLinksAddon } from '@xterm/addon-web-links'
-import { WebglAddon } from '@xterm/addon-webgl'
 import { Terminal } from '@xterm/xterm'
 import { t } from '../panel/lib/i18n.ts'
 import { isLight, useMode } from '../panel/lib/prefs.ts'
 import { Button, ContextMenu, confirm, errorText, IconButton, Input, toast } from '../panel/ui/core.tsx'
+import { drawFast } from '../panel/ui/gl.ts'
 import { dark, light } from '../panel/ui/terminal.tsx'
 import '@xterm/xterm/css/xterm.css'
 import { ChevronDown, ChevronUp, X } from 'lucide-react'
@@ -74,13 +74,7 @@ export function TermPane({ pane, active, visible }: { pane: Pane; active: boolea
       }),
     )
     x.open(box.current!)
-    try {
-      const gl = new WebglAddon()
-      gl.onContextLoss(() => gl.dispose())
-      x.loadAddon(gl)
-    } catch {
-      /* the slower way of drawing works everywhere */
-    }
+    drawFast(x)
     term.current = x
     find.current = s
     fit.current = () => {

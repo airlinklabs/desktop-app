@@ -83,7 +83,7 @@
  "Connecting to {name}…": "Verbinde mit {name}…",
  "Connection lost. Trying again.": "Verbindung verloren. Neuer Versuch läuft.",
  "Console": "Konsole",
- "Consoles, files and power of your servers and websites, and SSH into your virtual machines, without passwords.": "Konsole, Dateien und Start/Stopp deiner Server und Websites sowie SSH in deine virtuellen Maschinen, ohne Passwörter.",
+ "Consoles, files and power of your servers and websites without signing in again, and SSH into your virtual machines.": "Konsole, Dateien und Start/Stopp deiner Server und Websites ohne erneute Anmeldung sowie SSH in deine virtuellen Maschinen.",
  "Continue": "Weiter",
  "Copied": "Kopiert",
  "Copy": "Kopieren",

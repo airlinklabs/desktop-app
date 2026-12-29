@@ -1,7 +1,6 @@
 import { FitAddon } from '@xterm/addon-fit'
 import { SearchAddon } from '@xterm/addon-search'
 import { WebLinksAddon } from '@xterm/addon-web-links'
-import { WebglAddon } from '@xterm/addon-webgl'
 import { type ITheme, Terminal } from '@xterm/xterm'
 import '@xterm/xterm/css/xterm.css'
 import { type RefObject, useEffect, useRef } from 'react'
@@ -10,6 +9,7 @@ import { systemText } from '../lib/console-text.ts'
 import { time } from '../lib/format.ts'
 import { t } from '../lib/i18n.ts'
 import { isLight, useMode } from '../lib/prefs.ts'
+import { drawFast } from './gl.ts'
 
 export const dark: ITheme = {
   background: '#0c0c0c',
@@ -125,17 +125,7 @@ export default function TerminalView({
       }
       return !['Tab', 'Escape'].includes(e.key) && !e.ctrlKey && !e.metaKey
     })
-    let gl: WebglAddon | null = null
-    try {
-      gl = new WebglAddon()
-      gl.onContextLoss(() => {
-        gl?.dispose()
-        gl = null
-      })
-      x.loadAddon(gl)
-    } catch {
-      gl = null
-    }
+    drawFast(x)
     term.current = x
     let queue = ''
     let partial = ''

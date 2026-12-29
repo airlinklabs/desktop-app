@@ -6,6 +6,7 @@ use crate::panel::{Client, child, inner};
 use crate::util::{base, parent, plain_name};
 use bytes::{Bytes, BytesMut};
 use futures_util::StreamExt;
+use futures_util::stream::Fuse;
 use reqwest::Method;
 use serde::Deserialize;
 use serde_json::json;
@@ -124,8 +125,8 @@ impl Airlink {
         unreachable!()
     }
 }
-/// Collects the next part, or everything that is left.
-async fn next(body: &mut Body, buf: &mut BytesMut) -> Result<Bytes> {
+/// Collects the next part, or everything that is left. It is also asked after the end, which not every stream allows.
+async fn next(body: &mut Fuse<Body>, buf: &mut BytesMut) -> Result<Bytes> {
     while buf.len() < PART {
         match body.next().await {
             Some(b) => buf.extend_from_slice(&b?),
@@ -237,7 +238,7 @@ impl Files for Airlink {
         });
         Ok((size, Box::pin(body)))
     }
-    async fn write(&self, p: &str, size: u64, _meta: Meta, mut body: Body, progress: Progress) -> Result<()> {
+    async fn write(&self, p: &str, size: u64, _meta: Meta, body: Body, progress: Progress) -> Result<()> {
         // The daemon makes missing folders, but only for a path that is allowed.
         let path = child(parent(p), base(p));
         let start = json!({
@@ -250,6 +251,7 @@ impl Files for Airlink {
             return Ok(());
         }
         let r: Result<()> = async {
+            let mut body = body.fuse();
             let mut buf = BytesMut::new();
             let mut at = 0;
             let mut part = next(&mut body, &mut buf).await?;
@@ -275,3 +277,20 @@ impl Files for Airlink {
     }
 }
 type Body2 = std::pin::Pin<Box<dyn futures_util::Stream<Item = reqwest::Result<Bytes>> + Send>>;
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[tokio::test]
+    async fn parts_end_with_an_empty_one() {
+        let chunks = futures_util::stream::unfold(0, |i| async move {
+            (i < 10).then(|| (Ok(Bytes::from(vec![i; 1 << 20])), i + 1))
+        });
+        let (mut body, mut buf) = ((Box::pin(chunks) as Body).fuse(), BytesMut::new());
+        let mut sizes = vec![];
+        for _ in 0..4 {
+            sizes.push(next(&mut body, &mut buf).await.unwrap().len());
+        }
+        assert_eq!(sizes, [PART, 2 << 20, 0, 0]);
+    }
+}

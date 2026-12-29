@@ -40,13 +40,14 @@ const asInput = (h?: Partial<Host>): HostInput => ({
   startup: h?.startup ?? '',
   favorite: h?.favorite ?? false,
 })
-/** `user@host:port`, also with an IPv6 address in brackets. */
+/** `user@host:port` or `ssh user@host -p port`, also with an IPv6 address in brackets. */
 export function parseTarget(s: string): { user: string; address: string; port: number } | null {
+  const p = /\s-p\s*(\d{1,5})(?=\s|$)/.exec(s)
   const m = /^(?:ssh\s+)?(?:ssh:\/\/)?(?:([^@\s]+)@)?(\[[0-9a-f:.]+\]|[^\s:/@]+)(?::(\d{1,5}))?\/?$/i.exec(
-    s.trim(),
+    (p ? s.replace(p[0], '') : s).trim(),
   )
   if (!m) return null
-  const port = Number(m[3] ?? 22)
+  const port = Number(p?.[1] ?? m[3] ?? 22)
   if (port < 1 || port > 65535) return null
   return { user: m[1] ?? '', address: m[2]!.replace(/^\[|\]$/g, ''), port }
 }

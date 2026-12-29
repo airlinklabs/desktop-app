@@ -54,7 +54,7 @@ function Row({ v }: { v: Transfer }) {
   const [more, setMore] = useState(false)
   const on = running(v)
   const left = v.speed > 0 ? (v.bytes - v.bytesDone) / v.speed : 0
-  const name = v.files > 1 ? t('{name} and more', { name: v.label }) : v.label
+  const name = v.more ? t('{name} and more', { name: v.label }) : v.label
   const state = {
     scanning: t('Looking through the files'),
     asking: t('Waiting for your answer'),

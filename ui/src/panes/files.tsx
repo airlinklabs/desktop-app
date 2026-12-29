@@ -626,7 +626,7 @@ export function FilesPane({ pane, active, visible }: { pane: Pane; active: boole
           ) : (
             <nav
               aria-label={t('Path')}
-              className="mx-1 flex h-8 min-w-0 flex-1 cursor-text items-center justify-end overflow-hidden rounded-md border border-edge bg-field px-1"
+              className="mx-1 flex h-8 min-w-24 flex-1 cursor-text items-center justify-end overflow-hidden rounded-md border border-edge bg-field px-1"
               onClick={(e) => e.target === e.currentTarget && setAddress(path)}
             >
               <Crumb name={placeName(place)} place={place} path="/" go={() => goTo('/')} />
@@ -645,7 +645,7 @@ export function FilesPane({ pane, active, visible }: { pane: Pane; active: boole
             </nav>
           )}
           <form
-            className={clsx('relative', wide ? 'w-44' : 'w-28')}
+            className={clsx('relative min-w-9', wide ? 'w-44' : 'w-28')}
             onSubmit={(e) => {
               e.preventDefault()
               void deep(query)

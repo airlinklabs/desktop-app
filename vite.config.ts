@@ -4,7 +4,7 @@ import { defineConfig } from 'vitest/config'
 
 export default defineConfig({
   root: 'ui',
-  test: { environment: 'happy-dom' },
+  test: { include: ['test/**/*.test.ts'], environment: 'happy-dom' },
   plugins: [react(), tailwindcss()],
   build: { target: 'es2023', chunkSizeWarningLimit: 1500, assetsInlineLimit: 0 },
   server: { port: 5174, strictPort: true },

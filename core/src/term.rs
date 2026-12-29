@@ -205,12 +205,13 @@ pub fn local(sessions: &Arc<Sessions>, size: (u16, u16), sink: Sink) -> Result<S
     let bad = |e: &dyn std::fmt::Display| fail("local_shell", e);
     let dim = |(cols, rows): (u16, u16)| PtySize { rows, cols, pixel_width: 0, pixel_height: 0 };
     let pty = native_pty_system().openpty(dim(size)).map_err(|e| bad(&e))?;
-    let mut cmd = CommandBuilder::new_default_prog();
-    #[cfg(windows)]
-    {
-        cmd = CommandBuilder::new("powershell.exe");
-        cmd.arg("-NoLogo");
-    }
+    let mut cmd = if cfg!(windows) {
+        let mut c = CommandBuilder::new("powershell.exe");
+        c.arg("-NoLogo");
+        c
+    } else {
+        CommandBuilder::new_default_prog()
+    };
     cmd.env("TERM", "xterm-256color");
     cmd.env("COLORTERM", "truecolor");
     if let Some(h) = dirs::home_dir() {

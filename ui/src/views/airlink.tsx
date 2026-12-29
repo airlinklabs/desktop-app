@@ -66,7 +66,7 @@ export function Airlink({ visible }: { visible: boolean }) {
         <EmptyState
           title={t('No panel connected')}
           hint={t(
-            'Consoles, files and power of your servers and websites, and SSH into your virtual machines, without passwords.',
+            'Consoles, files and power of your servers and websites without signing in again, and SSH into your virtual machines.',
           )}
           action={
             <Button variant="primary" onClick={() => setAdd(true)}>
