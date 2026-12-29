@@ -1,5 +1,5 @@
 /target
-/node_modules
+node_modules
 /ui/dist
 /app/gen/schemas
 /app/gen/android/keystore.*
