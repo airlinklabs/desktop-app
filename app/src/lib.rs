@@ -197,6 +197,10 @@ async fn link_open(app: Core<'_>, panel: String, ticket: String) -> Result<Value
 async fn picture(app: Core<'_>, panel: String, id: String) -> Result<Option<String>> {
     app.picture(&panel, self::id(&id)?).await
 }
+#[tauri::command]
+async fn mc(app: Core<'_>, panel: String, id: String) -> Result<Value> {
+    app.mc(&panel, self::id(&id)?).await
+}
 /// The link that is being dragged over the window, on systems that only tell its place.
 #[tauri::command]
 fn dragged() -> Option<String> {
@@ -725,6 +729,7 @@ pub fn run() {
             link_claim,
             link_open,
             picture,
+            mc,
             dragged,
             edit_file,
             editors,

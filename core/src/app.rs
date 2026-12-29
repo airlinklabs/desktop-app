@@ -500,6 +500,27 @@ impl App {
         }
         Ok(v)
     }
+    /// What a game server understands, for command suggestions: its software, the commands of its plugins,
+    /// and who is online. Nothing of this is needed to run a command, so a failure only means fewer suggestions.
+    pub async fn mc(&self, panel: &str, server: &str) -> Result<Value> {
+        let c = self.panel(panel)?;
+        let info = c.api("GET", &format!("/servers/{server}/minecraft"), None).await?;
+        if info["supported"] != Value::Bool(true) {
+            return Ok(json!({ "supported": false }));
+        }
+        let software = info["info"]["software"].clone();
+        // Both may be refused by permissions. Suggestions work without them.
+        let cmd_path = format!("/servers/{server}/minecraft/commands");
+        let player_path = format!("/servers/{server}/minecraft/players");
+        let (plugins, players) =
+            tokio::join!(c.api("GET", &cmd_path, None), c.api("GET", &player_path, None));
+        Ok(json!({
+            "supported": true,
+            "software": software,
+            "plugins": plugins.ok().and_then(|v| v.as_array().cloned()).unwrap_or_default(),
+            "players": players.ok().and_then(|v| v["online"].as_array().cloned()).unwrap_or_default(),
+        }))
+    }
     /// The picture of a game server as an address of data, if it has one.
     pub async fn picture(&self, panel: &str, server: &str) -> Result<Option<String>> {
         let b = self.panel(panel)?.bytes(&format!("/servers/{server}/minecraft/icon"), 300_000).await?;

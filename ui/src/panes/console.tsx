@@ -3,6 +3,7 @@ import {
   ChevronDown,
   ChevronUp,
   Ellipsis,
+  Pause,
   Play,
   RotateCw,
   Search,
@@ -10,19 +11,21 @@ import {
   Square,
   X,
 } from 'lucide-react'
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { useDrop } from '../lib/drag.ts'
 import { call, failure, openTerminal } from '../lib/ipc.ts'
 import { useNarrow } from '../lib/phone.ts'
 import { attach } from '../lib/share.ts'
 import { isOn, stateOf } from '../lib/state.ts'
 import type { Pane } from '../lib/tabs.ts'
+import { suggest, treeFor } from '../panel/lib/commands.ts'
 import type { Line, Stats } from '../panel/lib/console.ts'
 import { bytes, percent } from '../panel/lib/format.ts'
 import { t } from '../panel/lib/i18n.ts'
 import {
   Badge,
   Button,
+  clsx,
   codeText,
   copy,
   errorText,
@@ -61,6 +64,49 @@ export function ConsolePane({ pane, active, visible }: { pane: Pane; active: boo
   const [end, setEnd] = useState(true)
   const [text, setText] = useState('')
   const history = useRef({ list: past(id), at: -1, draft: '' })
+  // What a game server here understands, for command suggestions. Loaded once.
+  const [mc, setMc] = useState<{
+    software?: string
+    players: string[]
+    plugins: { name: string; description: string; plugin: string }[]
+  } | null>(null)
+  const [pick, setPick] = useState(-1)
+  const tree = useMemo(() => treeFor(mc?.software), [mc?.software])
+  const sug = useMemo(
+    () =>
+      mc && text
+        ? suggest(text, tree, { players: mc.players, history: history.current.list, plugins: mc.plugins })
+        : { from: 0, list: [] },
+    [mc, text, tree],
+  )
+  useEffect(() => {
+    setPick(-1)
+  }, [text])
+  useEffect(() => {
+    let gone = false
+    void call<{
+      supported: boolean
+      software?: string
+      players?: string[]
+      plugins?: { name: string; description: string; plugin: string }[]
+    }>('mc', { panel, id }).then(
+      (r) => {
+        if (!gone && r.supported)
+          setMc({ software: r.software, players: r.players ?? [], plugins: r.plugins ?? [] })
+      },
+      () => {},
+    )
+    return () => {
+      gone = true
+    }
+  }, [panel, id])
+  const putSug = (i: number) => {
+    const s = sug.list[i]
+    if (!s) return
+    setText(text.slice(0, sug.from) + s.text + (sug.from || !s.text.includes(' ') ? ' ' : ''))
+    setPick(-1)
+    input.current?.focus()
+  }
 
   useEffect(() => {
     let gone = false
@@ -159,6 +205,12 @@ export function ConsolePane({ pane, active, visible }: { pane: Pane; active: boo
             </span>
           )}
           <Power panel={panel} id={id} state={state} />
+          <IconButton
+            size="sm"
+            label={view.paused ? t('Continue output') : t('Pause output')}
+            icon={view.paused ? <Play className="size-4" /> : <Pause className="size-4" />}
+            onClick={() => setView({ ...view, paused: !view.paused })}
+          />
           <Menu
             trigger={
               <button
@@ -182,11 +234,6 @@ export function ConsolePane({ pane, active, visible }: { pane: Pane; active: boo
                 label: t('Times'),
                 checked: view.times,
                 onClick: () => setView({ ...view, times: !view.times }),
-              },
-              {
-                label: t('Paused'),
-                checked: view.paused,
-                onClick: () => setView({ ...view, paused: !view.paused }),
               },
               '-',
               { label: t('Copy everything'), onClick: () => void copy(handle.current?.copy() ?? '') },
@@ -220,6 +267,11 @@ export function ConsolePane({ pane, active, visible }: { pane: Pane; active: boo
             {t('To the end')}
           </Button>
         )}
+        {view.paused && (
+          <p className="absolute start-1/2 top-2 -translate-x-1/2 rounded-md border bg-panel px-2 py-0.5 text-sm shadow-float">
+            {t('Paused')}
+          </p>
+        )}
       </div>
       {error ? (
         <div role="alert" className="flex flex-none items-center gap-3 border-t bg-panel px-4 py-2.5">
@@ -231,7 +283,7 @@ export function ConsolePane({ pane, active, visible }: { pane: Pane; active: boo
       ) : (
         <div className="flex flex-none items-center gap-2 border-t bg-panel p-2">
           <form
-            className={hunt ? 'hidden' : 'flex min-w-0 flex-1 gap-2'}
+            className={hunt ? 'hidden' : 'relative flex min-w-0 flex-1 gap-2'}
             onSubmit={(e) => {
               e.preventDefault()
               const c = text.trim()
@@ -241,8 +293,40 @@ export function ConsolePane({ pane, active, visible }: { pane: Pane; active: boo
               handle.current?.bottom()
             }}
           >
+            {sug.list.length > 0 && (
+              <ul
+                id="cmd"
+                role="listbox"
+                aria-label={t('Suggestions')}
+                className="absolute start-0 bottom-full z-10 mb-1 max-h-60 min-w-60 max-w-full overflow-y-auto rounded-lg border bg-panel p-1 shadow-float"
+              >
+                {sug.list.map((x, i) => (
+                  <li
+                    key={x.text}
+                    id={`cmd-${i}`}
+                    role="option"
+                    aria-selected={i === pick}
+                    onPointerDown={(e) => {
+                      e.preventDefault()
+                      putSug(i)
+                    }}
+                    className={clsx(
+                      'flex min-h-8 items-center gap-4 rounded-md px-2 font-mono text-sm',
+                      i === pick ? 'bg-raise' : 'hover:bg-raise',
+                    )}
+                  >
+                    <span className="min-w-0 flex-1 truncate">{x.text}</span>
+                    {x.hint && <span className="truncate font-sans text-dim">{x.hint}</span>}
+                  </li>
+                ))}
+              </ul>
+            )}
             <Input
               ref={input}
+              role="combobox"
+              aria-expanded={sug.list.length > 0}
+              aria-controls="cmd"
+              aria-activedescendant={pick >= 0 ? `cmd-${pick}` : undefined}
               aria-label={t('Command')}
               placeholder={t('Type a command')}
               className="font-mono"
@@ -252,6 +336,27 @@ export function ConsolePane({ pane, active, visible }: { pane: Pane; active: boo
               onChange={(e) => setText(e.target.value)}
               onKeyDown={(e) => {
                 const h = history.current
+                const open = sug.list.length > 0
+                if (e.key === 'Tab' && open && !e.shiftKey) {
+                  e.preventDefault()
+                  return putSug(Math.max(0, pick))
+                }
+                if (e.key === 'Enter' && pick >= 0) {
+                  e.preventDefault()
+                  return putSug(pick)
+                }
+                if (e.key === 'Escape' && open) {
+                  e.preventDefault()
+                  return setPick(-1)
+                }
+                if (e.key === 'ArrowDown' && open && h.at < 0) {
+                  e.preventDefault()
+                  return setPick((pick + 1) % sug.list.length)
+                }
+                if (e.key === 'ArrowUp' && pick >= 0) {
+                  e.preventDefault()
+                  return setPick(pick - 1)
+                }
                 if (e.key !== 'ArrowUp' && e.key !== 'ArrowDown') return
                 e.preventDefault()
                 if (h.at < 0) h.draft = text
