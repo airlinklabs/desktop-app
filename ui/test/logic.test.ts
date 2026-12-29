@@ -5,6 +5,7 @@ import type { Entry } from '../src/lib/ipc.ts'
 import { readLink } from '../src/lib/links.ts'
 import { badName, base, crumbs, join, parent, quoted, rights, sorted } from '../src/lib/path.ts'
 import { layout, leaves, MAX, type Pane, steps, type Tabs } from '../src/lib/tabs.ts'
+import { modded } from '../src/panes/touch.tsx'
 import { parseTarget } from '../src/views/hosts.tsx'
 
 const pane = (id: string): Pane => ({
@@ -130,4 +131,14 @@ test('links of the panel', () => {
     expect(of(`/servers/ab12/files?take=${take(bad)}`)).toBeUndefined()
   expect(readLink('https://example.com/news/1')).toBeNull()
   expect(readLink('javascript:alert(1)')).toBeNull()
+})
+
+test('keys of the row on a phone are applied to what is typed', () => {
+  const k = (d: string, ctrl: boolean, alt = false) => modded(d, { ctrl, alt })
+  expect(k('c', true)).toBe('\x03')
+  expect(k('[', true)).toBe('\x1b')
+  expect(k(' ', true)).toBe('\0')
+  expect(k('b', false, true)).toBe('\x1bb')
+  expect(k('ä', true)).toBe('ä')
+  expect(k('pasted', true)).toBe('pasted')
 })

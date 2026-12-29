@@ -1,6 +1,6 @@
 import { t } from '../panel/lib/i18n.ts'
 import { toast, toastError } from '../panel/ui/core.tsx'
-import { hostName, load, placeName } from './core.ts'
+import { here, hostName, load, placeName } from './core.ts'
 import { call, codeOf, type Host, type Panel, type Place, type Server, type Vm } from './ipc.ts'
 import { type Beside, open, openOnce } from './tabs.ts'
 
@@ -8,7 +8,10 @@ import { type Beside, open, openOnce } from './tabs.ts'
 export const shell = (h: Host, where: Beside = false, run?: string) =>
   open({ type: 'term', target: { kind: 'host', id: h.id }, ...(run ? { run } : {}) }, hostName(h), where)
 export const localShell = (where: Beside = false) =>
-  open({ type: 'term', target: { kind: 'local' } }, t('This computer'), where)
+  open({ type: 'term', target: { kind: 'local' } }, here(), where)
+/** A terminal that somebody else shares */
+export const guest = (code: string) =>
+  open({ type: 'term', target: { kind: 'guest', code } }, t('Shared terminal'))
 export const files = (place: Place, path = '', where: Beside = false) =>
   open({ type: 'files', place, path }, placeName(place), where)
 export const serverConsole = (p: string, s: Pick<Server, 'id' | 'name'>, where: Beside = false) =>

@@ -1,5 +1,6 @@
 /target
 /node_modules
 /ui/dist
-/app/gen
+/app/gen/schemas
+/app/gen/android/keystore.*
 /.dev

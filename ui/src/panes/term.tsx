@@ -5,7 +5,16 @@ import { WebLinksAddon } from '@xterm/addon-web-links'
 import { Terminal } from '@xterm/xterm'
 import { t } from '../panel/lib/i18n.ts'
 import { isLight, useMode } from '../panel/lib/prefs.ts'
-import { Button, ContextMenu, confirm, errorText, IconButton, Input, toast } from '../panel/ui/core.tsx'
+import {
+  Button,
+  ContextMenu,
+  confirm,
+  errorText,
+  IconButton,
+  Input,
+  toast,
+  toastError,
+} from '../panel/ui/core.tsx'
 import { drawFast } from '../panel/ui/gl.ts'
 import { dark, light } from '../panel/ui/terminal.tsx'
 import '@xterm/xterm/css/xterm.css'
@@ -15,8 +24,13 @@ import { placeName, questions, saved } from '../lib/core.ts'
 import { type Cargo, copy as send, useDrop } from '../lib/drag.ts'
 import { call, codeOf, failure, openTerminal, type Target } from '../lib/ipc.ts'
 import { quoted } from '../lib/path.ts'
+import { isTouch, useTouch } from '../lib/phone.ts'
 import { getLocal, setLocal, useLocal } from '../lib/prefs.ts'
+import { attach, start as share } from '../lib/share.ts'
 import type { Pane } from '../lib/tabs.ts'
+import { WayBack } from '../views/codes.tsx'
+import { Sharing } from './sharing.tsx'
+import { fingers, KeyRow, type Mods, modded } from './touch.tsx'
 
 const mac = navigator.platform.startsWith('Mac')
 /** Terminals that take text from elsewhere, for example snippets. */
@@ -27,17 +41,30 @@ const colors = () => ({
   cursor: isLight() ? light.foreground! : dark.foreground!,
   cursorAccent: isLight() ? light.background! : dark.background!,
 })
-type State = { t: 'connecting' } | { t: 'open' } | { t: 'closed'; error?: unknown; code?: number | null }
+type State =
+  | { t: 'connecting' | 'far' | 'asked' }
+  | { t: 'open' }
+  | { t: 'closed'; error?: unknown; code?: number | null }
 
 export function TermPane({ pane, active, visible }: { pane: Pane; active: boolean; visible: boolean }) {
   const content = pane.content as Extract<Pane['content'], { type: 'term' }>
   const target = content.target
+  const guest = target.kind === 'guest'
+  const [may, setMay] = useState(false)
+  const touch = useTouch()
+  const mods = useRef<Mods>({ ctrl: false, alt: false })
+  const [, draw] = useState(0)
+  const setMods = (m: Mods) => {
+    mods.current = m
+    draw((n) => n + 1)
+  }
   const box = useRef<HTMLDivElement>(null)
   const term = useRef<Terminal | null>(null)
   const fit = useRef<() => void>(() => {})
   const find = useRef<SearchAddon | null>(null)
   const session = useRef<string | null>(null)
   const connect = useRef<() => void>(() => {})
+  const toShell = useRef<(data: string) => void>(() => {})
   const paste = useRef<(text?: string) => Promise<void>>(async () => {})
   const [state, setState] = useState<State>({ t: 'connecting' })
   const [query, setQuery] = useState<string | null>(null)
@@ -79,7 +106,17 @@ export function TermPane({ pane, active, visible }: { pane: Pane; active: boolea
     find.current = s
     fit.current = () => {
       // A hidden terminal has no size. It keeps the last one.
-      if (box.current?.offsetWidth && box.current.offsetHeight) f.fit()
+      if (!box.current?.offsetWidth || !box.current.offsetHeight) return
+      if (!guest) return f.fit()
+      // The size belongs to the one who shares, so the letters have to fit.
+      const own = box.current.querySelector('.xterm-screen')
+      if (!own?.clientWidth || !own.clientHeight) return
+      const by = Math.min(
+        (box.current.offsetWidth - 24) / own.clientWidth,
+        (box.current.offsetHeight - 16) / own.clientHeight,
+      )
+      const next = Math.max(5, Math.min(getLocal().fontSize, Math.floor(x.options.fontSize! * by * 2) / 2))
+      if (next !== x.options.fontSize) x.options.fontSize = next
     }
     fit.current()
     // The font arrives later than the page.
@@ -90,6 +127,11 @@ export function TermPane({ pane, active, visible }: { pane: Pane; active: boolea
 
     const write = (data: string) => {
       const id = session.current
+      const m = mods.current
+      if (m.ctrl || m.alt) {
+        data = modded(data, m)
+        setMods({ ctrl: false, alt: false })
+      }
       if (id) void call('term_send', { id, data }).catch(() => {})
     }
     paste.current = async (given) => {
@@ -108,6 +150,7 @@ export function TermPane({ pane, active, visible }: { pane: Pane; active: boolea
       x.paste(text)
       x.focus()
     }
+    toShell.current = write
     let gone = false
     let round = 0
     const open = async () => {
@@ -131,7 +174,17 @@ export function TermPane({ pane, active, visible }: { pane: Pane; active: boolea
             },
             note(n) {
               if (gone || mine !== round) return
-              if (n.t === 'live') live = true
+              if (n.t === 'live') {
+                live = true
+                if (guest) setState({ t: 'open' })
+              }
+              if (n.t === 'far' || n.t === 'asked') setState({ t: n.t })
+              if (n.t === 'write') setMay(n.on)
+              if (n.t === 'fresh') x.reset()
+              if (n.t === 'size') {
+                x.resize(n.cols, n.rows)
+                requestAnimationFrame(() => fit.current())
+              }
               if (n.t !== 'closed') return
               session.current = null
               ended = true
@@ -148,6 +201,7 @@ export function TermPane({ pane, active, visible }: { pane: Pane; active: boolea
       if (ended) return
       session.current = id
       if (early) void call('term_drawn', { id, bytes: early })
+      if (guest) return
       setState({ t: 'open' })
       void call('term_size', { id, cols: x.cols, rows: x.rows }).catch(() => {})
       if (content.run && live) write(`${content.run}\r`)
@@ -202,6 +256,15 @@ export function TermPane({ pane, active, visible }: { pane: Pane; active: boolea
         ((k === 'k' && e.metaKey) || k === 'tab' || (e.shiftKey && 'ptw'.includes(k)))
       )
     })
+    if (isTouch()) {
+      // Suggestions of the keyboard would change commands.
+      const field = x.textarea!
+      field.autocapitalize = 'none'
+      field.setAttribute('autocorrect', 'off')
+      field.setAttribute('autocomplete', 'off')
+      fingers(box.current!, x, write)
+    }
+    const unshare = guest ? () => {} : attach(pane.id, x, write)
     typing.set(pane.id, (text) => {
       x.focus()
       write(text)
@@ -210,6 +273,7 @@ export function TermPane({ pane, active, visible }: { pane: Pane; active: boolea
     see.observe(box.current!)
     return () => {
       gone = true
+      unshare()
       see.disconnect()
       typing.delete(pane.id)
       if (session.current) void call('term_close', { id: session.current })
@@ -220,7 +284,7 @@ export function TermPane({ pane, active, visible }: { pane: Pane; active: boolea
   useEffect(() => {
     const x = term.current!
     x.options.theme = colors()
-    x.options.fontSize = prefs.fontSize
+    if (!guest) x.options.fontSize = prefs.fontSize
     x.options.cursorStyle = prefs.cursor
     x.options.cursorBlink = prefs.blink
     fit.current()
@@ -228,14 +292,15 @@ export function TermPane({ pane, active, visible }: { pane: Pane; active: boolea
   useEffect(() => {
     if (!visible) return
     fit.current()
-    if (active && query === null) term.current?.focus()
+    // On a phone the keyboard only comes when somebody touches the terminal.
+    if (active && query === null && !isTouch()) term.current?.focus()
   }, [visible, active])
 
   // A question took the focus while connecting. Once it is answered, typing goes to the shell again.
   const asked = questions.use().length
   useEffect(() => {
     if (!visible || !active || asked || state.t !== 'open') return
-    const later = setTimeout(() => query === null && term.current?.focus(), 60)
+    const later = setTimeout(() => query === null && !isTouch() && term.current?.focus(), 60)
     return () => clearTimeout(later)
   }, [state.t, asked])
 
@@ -277,6 +342,14 @@ export function TermPane({ pane, active, visible }: { pane: Pane; active: boolea
   )
   return (
     <div ref={drop} className="relative flex h-full min-h-0 flex-col bg-term">
+      <Sharing pane={pane.id} />
+      {guest && state.t === 'open' && (
+        <p role="status" className="flex-none border-b border-info bg-info/15 px-3 py-1.5 text-sm">
+          {may
+            ? t('Terminal of somebody else. You may type, and they see everything.')
+            : t('Terminal of somebody else. You can only look.')}
+        </p>
+      )}
       {query !== null && (
         <form
           className="absolute end-4 top-2 z-10 flex items-center gap-1 rounded-lg border bg-panel p-1.5 shadow-float"
@@ -342,6 +415,10 @@ export function TermPane({ pane, active, visible }: { pane: Pane; active: boolea
           '-',
           { label: hint(t('Search'), 'F'), onClick: () => setQuery('') },
           { label: t('Clear'), onClick: () => term.current!.clear() },
+          !guest && {
+            label: t('Share this terminal'),
+            onClick: () => void share(pane.id).catch(toastError),
+          },
           '-',
           {
             label: t('Larger text'),
@@ -359,6 +436,29 @@ export function TermPane({ pane, active, visible }: { pane: Pane; active: boolea
         <p role="status" className="late pointer-events-none absolute inset-x-0 top-1/3 text-center text-dim">
           {t('Connecting to {name}…', { name: pane.title })}
         </p>
+      )}
+      {state.t === 'asked' && (
+        <p role="status" className="pointer-events-none absolute inset-x-0 top-1/3 text-center text-dim">
+          {t('Waiting for the other person to agree…')}
+        </p>
+      )}
+      {state.t === 'far' && target.kind === 'guest' && (
+        <div className="absolute inset-0 overflow-y-auto bg-bg p-4">
+          <div className="panel mx-auto max-w-lg p-5">
+            <WayBack text={target.code} />
+          </div>
+        </div>
+      )}
+      {touch && (!guest || may) && state.t === 'open' && (
+        <KeyRow
+          term={() => term.current}
+          type={(d) => {
+            term.current?.focus()
+            toShell.current(d)
+          }}
+          mods={{ current: mods.current, set: setMods }}
+          paste={() => void paste.current()}
+        />
       )}
       {state.t === 'closed' && (
         <Closed

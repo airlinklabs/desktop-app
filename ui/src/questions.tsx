@@ -66,6 +66,26 @@ function Ask({ q }: { q: Question }) {
       </Dialog>
     )
   }
+  if (q.kind === 'guest')
+    return (
+      <Dialog open onClose={no} plain title={t('Let {name} see your terminal?', { name: q.about })}>
+        <div className="grid gap-4">
+          <p>
+            {t(
+              'Whoever may type can do everything there that you can. You see all of it and can stop at any time.',
+            )}
+          </p>
+          <p className="text-sm text-dim">{t('Device: {id}', { id: d.device })}</p>
+          <div className="flex flex-wrap justify-end gap-2">
+            <Button onClick={no}>{t('No')}</Button>
+            <Button onClick={() => yes(['write'])}>{t('Look and type')}</Button>
+            <Button autoFocus variant="primary" onClick={() => yes(['watch'])}>
+              {t('Only look')}
+            </Button>
+          </div>
+        </div>
+      </Dialog>
+    )
   if (q.kind === 'hostNew' || q.kind === 'hostChanged') {
     const changed = q.kind === 'hostChanged'
     const line = (label: string, v: ReactNode) => (

@@ -5,6 +5,7 @@ import { change, forwards, hostName, lock, saved, system } from '../lib/core.ts'
 import { call, codeOf, type Forward, failure, type Snippet } from '../lib/ipc.ts'
 import { shell } from '../lib/open.ts'
 import { base } from '../lib/path.ts'
+import { isPhone } from '../lib/phone.ts'
 import { setLocal, useLocal } from '../lib/prefs.ts'
 import { tabs } from '../lib/tabs.ts'
 import { date } from '../panel/lib/format.ts'
@@ -244,7 +245,9 @@ export function Keys() {
     <>
       <PageHeader
         title={t('Keys')}
-        description={t('Safer than passwords. The private part never leaves this computer.')}
+        description={t(
+          'Safer than passwords. The private part only goes to your own devices, or to whom you give it.',
+        )}
         actions={
           <>
             <Button onClick={() => setAdd('import')}>{t('Import')}</Button>
@@ -592,9 +595,11 @@ export function Settings() {
             </Field>
           </div>
         </Panel>
-        <Panel title={t('Files')}>
-          <EditorField />
-        </Panel>
+        {!isPhone && (
+          <Panel title={t('Files')}>
+            <EditorField />
+          </Panel>
+        )}
         <Panel title={t('Terminal')}>
           <div className="grid gap-4">
             <Field label={t('Text size')}>
@@ -626,11 +631,13 @@ export function Settings() {
               checked={l.blink}
               onChange={(blink: boolean) => setLocal({ blink })}
             />
-            <Toggle
-              label={t('Copy when selecting')}
-              checked={l.copySelect}
-              onChange={(copySelect: boolean) => setLocal({ copySelect })}
-            />
+            {!isPhone && (
+              <Toggle
+                label={t('Copy when selecting')}
+                checked={l.copySelect}
+                onChange={(copySelect: boolean) => setLocal({ copySelect })}
+              />
+            )}
           </div>
         </Panel>
         <Panel

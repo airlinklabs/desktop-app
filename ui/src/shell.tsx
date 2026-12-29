@@ -1,7 +1,10 @@
+import { onBackButtonPress } from '@tauri-apps/api/app'
 import {
   ArrowLeftRight,
   ArrowRightLeft,
+  ChevronDown,
   Columns2,
+  Ellipsis,
   FileText,
   Folder,
   Settings as Gear,
@@ -9,7 +12,9 @@ import {
   PanelLeft,
   Plus,
   Server,
+  Share2,
   ShieldCheck,
+  Smartphone,
   SquareCode,
   SquareTerminal,
   X,
@@ -22,7 +27,11 @@ import { call, onClosing, type Place } from './lib/ipc.ts'
 import { follow } from './lib/links.ts'
 import { files } from './lib/open.ts'
 import { goPage, type Page, page } from './lib/page.ts'
+import { isRoot, parent } from './lib/path.ts'
+import { isPhone, phone, useNarrow } from './lib/phone.ts'
 import { setLocal, useLocal } from './lib/prefs.ts'
+import { stopScan } from './lib/scan.tsx'
+import { start as share } from './lib/share.ts'
 import {
   alone,
   type Content,
@@ -46,14 +55,26 @@ import {
 import { thing } from './lib/things.tsx'
 import { Palette, palette } from './palette.tsx'
 import { t } from './panel/lib/i18n.ts'
-import { ContextMenu, clsx, confirm, IconButton, Logo, Menu, type MenuItem } from './panel/ui/core.tsx'
+import { useMode } from './panel/lib/prefs.ts'
+import {
+  ContextMenu,
+  clsx,
+  confirm,
+  IconButton,
+  Logo,
+  Menu,
+  type MenuItem,
+  toastError,
+} from './panel/ui/core.tsx'
 import { ConsolePane } from './panes/console.tsx'
 import { EditorPane } from './panes/editor.tsx'
 import { FilesPane } from './panes/files.tsx'
 import { Places } from './panes/places.tsx'
 import { TermPane } from './panes/term.tsx'
 import { running, Tray } from './tray.tsx'
+import { Codes } from './views/codes.tsx'
 import { Connect } from './views/connect.tsx'
+import { Devices } from './views/devices.tsx'
 import { Hosts } from './views/hosts.tsx'
 import { Forwards, Keys, Known, Settings, Snippets } from './views/rest.tsx'
 
@@ -101,7 +122,7 @@ function beside(p: Pane): (MenuItem | false)[] {
       onClick: () => void files(place, '', true),
     },
     place?.kind !== 'local' && {
-      label: t('Files of this computer'),
+      label: isPhone ? t('Files of this phone') : t('Files of this computer'),
       icon: <Folder />,
       onClick: () => void files({ kind: 'local' }, '', true),
     },
@@ -122,6 +143,8 @@ export function Shell() {
   const strip = useRef<HTMLDivElement>(null)
   const tab = s.tabs.find((x) => x.id === s.current)
   const { places } = useLocal()
+  const narrow = useNarrow()
+  usePhone()
   const front = tab ? s.panes[tab.active]! : null
   useEffect(() => {
     const go = () => void follow().catch(() => {})
@@ -189,9 +212,13 @@ export function Shell() {
   const done = jobs.reduce((n, v) => n + v.bytesDone, 0)
   return (
     <div className="flex h-full flex-col bg-bg">
-      <header data-strip className="flex h-11 flex-none items-center gap-1 border-b bg-side px-2">
-        <Head on={!tab} />
-        {tab && (
+      <header
+        data-strip
+        className="flex h-11 flex-none items-center gap-1 border-b bg-side px-2 pointer-coarse:h-13"
+      >
+        <Head on={!tab} short={narrow} />
+        {narrow && <Open />}
+        {tab && !narrow && (
           <IconButton
             size="sm"
             label={places ? t('Hide places') : t('Show places')}
@@ -202,6 +229,7 @@ export function Shell() {
         <div
           ref={strip}
           role="tablist"
+          hidden={narrow}
           className="flex min-w-0 items-center gap-1 overflow-x-auto [scrollbar-width:none]"
         >
           {s.tabs.map((x) => (
@@ -215,7 +243,15 @@ export function Shell() {
           onClick={() => palette.set('tab')}
         />
         <span className="flex-1" />
-        {tab && leaves(tab.root).length < MAX && (
+        {front && sharable(front.content) && (
+          <IconButton
+            size="sm"
+            label={t('Share this terminal')}
+            icon={<Share2 className="size-4" />}
+            onClick={() => void share(front.id).catch(toastError)}
+          />
+        )}
+        {tab && !narrow && leaves(tab.root).length < MAX && (
           <Menu
             trigger={
               <button
@@ -243,20 +279,21 @@ export function Shell() {
       </header>
       <main className="relative min-h-0 flex-1">
         <div className={clsx('absolute inset-0 flex', tab && 'hidden')}>
-          <Nav now={now} />
+          {!narrow && <Nav now={now} />}
           <div className="min-w-0 flex-1 overflow-y-auto">
-            <div className="mx-auto max-w-6xl px-7 py-6">
+            <div className={clsx('mx-auto max-w-6xl', narrow ? 'px-4 py-5' : 'px-7 py-6')}>
               {now === 'hosts' && <Hosts />}
               {now === 'forwards' && <Forwards />}
               {now === 'keys' && <Keys />}
               {now === 'snippets' && <Snippets />}
               {now === 'known' && <Known />}
+              {now === 'devices' && <Devices />}
               {now === 'settings' && <Settings />}
             </div>
           </div>
         </div>
         <div className={clsx('absolute inset-0 flex', !tab && 'hidden')}>
-          {places && front && (
+          {places && front && !narrow && (
             <Places
               place={placeOf(front.content)}
               path={front.content.type === 'files' ? front.content.path : ''}
@@ -266,16 +303,140 @@ export function Shell() {
           <Panes />
         </div>
       </main>
+      {narrow && !tab && <Bottom now={now} />}
       <Tray />
       <Palette />
       <Connect />
+      <Codes />
       <Ghost />
       <Carried />
       <Chooser />
     </div>
   )
 }
-function Head({ on }: { on: boolean }) {
+const sharable = (c: Content) => c.type === 'console' || (c.type === 'term' && c.target.kind !== 'guest')
+/** Back, staying awake and the color behind the bars: what only a phone wants. */
+function usePhone() {
+  const mode = useMode()
+  const { panes } = tabs.use()
+  const moving = transfers.use().some(running)
+  const open = Object.values(panes).filter((p) => p.content.type === 'term' || p.content.type === 'console')
+  const busy = open.length > 0 || moving
+  useEffect(() => {
+    if (!isPhone) return
+    const text = getComputedStyle(document.documentElement).getPropertyValue('--side').trim()
+    void phone('look', { text, on: mode === 'dark' }).catch(() => {})
+  }, [mode])
+  useEffect(() => {
+    if (!isPhone) return
+    const text = t('Connections stay open')
+    void phone('busy', { on: busy, text }).catch(() => {})
+  }, [busy])
+  useEffect(() => {
+    if (!isPhone) return
+    const l = onBackButtonPress(() => {
+      if (stopScan()) return
+      if (document.querySelector('[role=dialog],[role=menu],[role=alertdialog]'))
+        return void (document.activeElement ?? document.body).dispatchEvent(
+          new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }),
+        )
+      if (tray.get()) return tray.set(false)
+      const s = tabs.get()
+      const id = s.tabs.find((x) => x.id === s.current)?.active
+      const c = id ? s.panes[id]?.content : undefined
+      if (id && c?.type === 'files' && !isRoot(c.path)) return leading.get(id)?.(c.place, parent(c.path))
+      if (s.current) return show(null)
+      if (page.get() !== 'hosts') return goPage('hosts')
+      void phone('home')
+    })
+    return () => void l.then((x) => x.unregister())
+  }, [])
+}
+/** On a phone one thing fills the screen. This says which one, and leads to the others. */
+function Open() {
+  const s = tabs.use()
+  const tab = s.tabs.find((x) => x.id === s.current)
+  const now = tab ? s.panes[tab.active] : undefined
+  const all = s.tabs.flatMap((x) => leaves(x.root)).map((id) => s.panes[id]!)
+  return (
+    <Menu
+      trigger={
+        <button
+          type="button"
+          className="flex h-10 min-w-0 items-center gap-2 rounded-md px-2 [&>svg]:size-4 [&>svg]:flex-none"
+        >
+          {now && icons[now.content.type]}
+          <span className="truncate">{now?.title ?? t('Open ({n})', { n: all.length })}</span>
+          <ChevronDown />
+        </button>
+      }
+      items={[
+        ...all.map((p) => ({
+          label: p.title,
+          icon: icons[p.content.type],
+          checked: p.id === now?.id,
+          onClick: () => focus(p.id),
+        })),
+        '-',
+        ...(now ? beside(now) : []),
+        !now && { label: t('Open something'), icon: <Plus />, onClick: () => palette.set('tab') },
+        '-',
+        !!now && {
+          label: t('Close {name}', { name: now.title }),
+          icon: <X />,
+          onClick: () => void close(now.id),
+        },
+      ]}
+    />
+  )
+}
+function Bottom({ now }: { now: Page }) {
+  const look = (on: boolean) =>
+    clsx(
+      'flex h-14 flex-1 flex-col items-center justify-center gap-1 text-xs [&>svg]:size-5',
+      on ? 'text-ink' : 'text-dim',
+    )
+  const go = (p: Page, label: string, icon: ReactNode) => (
+    <button
+      type="button"
+      aria-current={now === p ? 'page' : undefined}
+      className={look(now === p)}
+      onClick={() => goPage(p)}
+    >
+      {icon}
+      {label}
+    </button>
+  )
+  return (
+    <nav aria-label={t('Areas')} className="flex flex-none border-t bg-side">
+      {go('hosts', t('Hosts'), <Server />)}
+      <button type="button" className={look(false)} onClick={() => files({ kind: 'local' })}>
+        <Folder />
+        {t('Files')}
+      </button>
+      {go('devices', t('Devices'), <Smartphone />)}
+      <Menu
+        trigger={
+          <button
+            type="button"
+            className={look(['forwards', 'keys', 'snippets', 'known', 'settings'].includes(now))}
+          >
+            <Ellipsis />
+            {t('More')}
+          </button>
+        }
+        items={[
+          { label: t('Snippets'), icon: <SquareCode />, onClick: () => goPage('snippets') },
+          { label: t('Keys'), icon: <KeyRound />, onClick: () => goPage('keys') },
+          { label: t('Port forwarding'), icon: <ArrowLeftRight />, onClick: () => goPage('forwards') },
+          { label: t('Known hosts'), icon: <ShieldCheck />, onClick: () => goPage('known') },
+          { label: t('Settings'), icon: <Gear />, onClick: () => goPage('settings') },
+        ]}
+      />
+    </nav>
+  )
+}
+function Head({ on, short }: { on: boolean; short: boolean }) {
   const ref = useDrop({ into: () => null, rest: () => show(null) })
   return (
     <button
@@ -289,7 +450,7 @@ function Head({ on }: { on: boolean }) {
       )}
       onClick={() => show(null)}
     >
-      <Logo className="h-4" /> Airlink
+      <Logo className="h-4" /> {!short && 'Airlink'}
     </button>
   )
 }
@@ -321,6 +482,7 @@ function Nav({ now }: { now: Page }) {
       {row('snippets', t('Snippets'), <SquareCode />)}
       {row('known', t('Known hosts'), <ShieldCheck />)}
       <span className="flex-1" />
+      {row('devices', t('Devices'), <Smartphone />)}
       {row('settings', t('Settings'), <Gear />)}
     </nav>
   )
@@ -432,6 +594,7 @@ function TabButton({
 function Panes() {
   const s = tabs.use()
   const [sizing, setSizing] = useState(false)
+  const narrow = useNarrow()
   const box = useRef<HTMLDivElement>(null)
   const tab = s.tabs.find((x) => x.id === s.current)
   const { bars } = tab ? layout(tab.root) : { bars: [] }
@@ -464,11 +627,11 @@ function Panes() {
       {all.map((p) => {
         const home = s.tabs.find((x) => leaves(x.root).includes(p.id))
         if (!home) return null
-        const r = layout(home.root).panes[p.id]!
-        const visible = home === tab
+        const r = narrow ? layout(p.id).panes[p.id]! : layout(home.root).panes[p.id]!
+        const visible = home === tab && (!narrow || home.active === p.id)
         const active = visible && home.active === p.id
         const count = leaves(home.root).length
-        const split = count > 1
+        const split = count > 1 && !narrow
         const props = { pane: p, visible, active }
         return (
           <section
@@ -532,7 +695,7 @@ function Panes() {
           </section>
         )
       })}
-      {bars.map((b) => (
+      {(narrow ? [] : bars).map((b) => (
         <div
           key={b.id}
           aria-hidden

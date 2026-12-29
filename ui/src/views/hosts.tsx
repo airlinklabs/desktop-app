@@ -6,18 +6,22 @@ import {
   Plus,
   Server as Rack,
   RotateCw,
+  ScanLine,
   Search,
+  Share2,
   SquareCode,
   SquareTerminal,
   Star,
+  Ticket,
 } from 'lucide-react'
 import { useEffect, useState } from 'react'
 import { change, hostName, loadPanel, overviews, saved } from '../lib/core.ts'
 import { carry } from '../lib/dock.ts'
 import { useDrop } from '../lib/drag.ts'
 import { call, codeOf, type Host, type HostInput, type Panel, type Vm } from '../lib/ipc.ts'
-import { connecting } from '../lib/links.ts'
-import { inPanel, localShell, serial, shell } from '../lib/open.ts'
+import { code, connecting } from '../lib/links.ts'
+import { inPanel, localShell, machine, serial, shell } from '../lib/open.ts'
+import { isPhone } from '../lib/phone.ts'
 import { stateOf } from '../lib/state.ts'
 import { tabs } from '../lib/tabs.ts'
 import { type Kind, loadOf, type Thing, ThingIcon, useThings } from '../lib/things.tsx'
@@ -49,6 +53,7 @@ import {
   toastError,
 } from '../panel/ui/core.tsx'
 import { Power } from '../panes/console.tsx'
+import { scan, sharing } from './codes.tsx'
 
 const asInput = (h?: Partial<Host>): HostInput => ({
   id: h?.id ?? null,
@@ -117,7 +122,7 @@ export function Hosts() {
     a && b ? a.localeCompare(b) : a ? -1 : 1,
   )
   const cards = (list: Thing[]) => (
-    <div className="grid grid-cols-[repeat(auto-fill,minmax(330px,1fr))] gap-3">
+    <div className="grid grid-cols-[repeat(auto-fill,minmax(min(330px,100%),1fr))] gap-3">
       {list.map((x) => (
         <Card key={x.key} x={x} edit={setEdit} />
       ))}
@@ -141,9 +146,11 @@ export function Hosts() {
         title={t('Hosts')}
         actions={
           <>
-            <Button icon={<SquareTerminal className="size-4" />} onClick={() => localShell()}>
-              {t('Local terminal')}
-            </Button>
+            {!isPhone && (
+              <Button icon={<SquareTerminal className="size-4" />} onClick={() => localShell()}>
+                {t('Local terminal')}
+              </Button>
+            )}
             <Button variant="primary" icon={<Plus className="size-4" />} onClick={() => setAdd(true)}>
               {t('Add')}
             </Button>
@@ -163,7 +170,7 @@ export function Hosts() {
           className="pointer-events-none absolute start-3 top-1/2 size-4 -translate-y-1/2 text-dim"
         />
         <Input
-          autoFocus
+          autoFocus={!isPhone}
           aria-label={t('Search or connect')}
           placeholder={t('Search, or connect with user@address')}
           className="ps-9!"
@@ -362,14 +369,20 @@ function Add({ close, edit }: { close: () => void; edit: (h: Partial<Host>) => v
             )}
           </div>
         ))}
-        {row(
-          <Download />,
-          t('Import from OpenSSH'),
-          t('Hosts from the file ~/.ssh/config of this computer'),
-          take,
+        {isPhone &&
+          row(<ScanLine />, t('Scan a QR code'), t('Another device, or a shared host or terminal'), scan)}
+        {row(<Ticket />, t('Enter a code'), t('For a host or terminal that somebody shares with you'), () =>
+          code.set(''),
         )}
+        {!isPhone &&
+          row(
+            <Download />,
+            t('Import from OpenSSH'),
+            t('Hosts from the file ~/.ssh/config of this computer'),
+            take,
+          )}
       </div>
-      <p className="mt-4 text-sm text-dim">
+      <p className={isPhone ? 'hidden' : 'mt-4 text-sm text-dim'}>
         {t('You can also drag a server from the panel in your browser into this window.')}
       </p>
     </Dialog>
@@ -407,6 +420,14 @@ function Card({ x, edit }: { x: Thing; edit: (h: Partial<Host>) => void }) {
               label: t('Serial console'),
               icon: <SquareCode />,
               onClick: () => void serial(x.panel.id, x.vm),
+            },
+            {
+              label: t('Share'),
+              icon: <Share2 />,
+              onClick: async () => {
+                const id = await machine(x.panel.id, x.key)
+                sharing.set(saved.get().hosts.find((h) => h.id === id) ?? null)
+              },
             },
             '-',
             {
@@ -476,6 +497,7 @@ const hostItems = (h: Host, edit: (h: Partial<Host>) => void): (MenuItem | '-')[
     label: t('Duplicate'),
     onClick: () => edit({ ...h, id: undefined, name: t('{name} copy', { name: hostName(h) }) }),
   },
+  { label: t('Share'), onClick: () => sharing.set(h) },
   { label: t('Disconnect'), onClick: () => void call('host_close', { id: h.id }) },
   '-',
   {

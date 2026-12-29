@@ -6,7 +6,6 @@ use bytes::Bytes;
 use russh::ChannelMsg;
 use serde::Serialize;
 use std::collections::HashMap;
-use std::io::{Read, Write};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use tokio::sync::{Notify, mpsc};
@@ -30,6 +29,21 @@ pub enum Note {
     Link {
         link: &'static str,
     },
+    /// The one who shares a terminal cannot be reached yet.
+    Far,
+    /// Waiting for the one who shares it to agree
+    Asked,
+    /// Somebody else decides about the size of this terminal.
+    Size {
+        cols: u16,
+        rows: u16,
+    },
+    /// Whether typing does anything
+    Write {
+        on: bool,
+    },
+    /// A new picture follows, the old one is out of date.
+    Fresh,
     Closed {
         error: Option<Error>,
         code: Option<u32>,
@@ -199,8 +213,15 @@ pub async fn shell(
     tokio::select! { r = input => r, r = output => r }
 }
 
+/// Android gives apps no shell worth the name.
+#[cfg(target_os = "android")]
+pub fn local(_: &Arc<Sessions>, _: (u16, u16), _: Sink) -> Result<String> {
+    Err(err("unsupported"))
+}
 /// A shell on this computer.
+#[cfg(not(target_os = "android"))]
 pub fn local(sessions: &Arc<Sessions>, size: (u16, u16), sink: Sink) -> Result<String> {
+    use std::io::{Read, Write};
     use portable_pty::{CommandBuilder, PtySize, native_pty_system};
     let bad = |e: &dyn std::fmt::Display| fail("local_shell", e);
     let dim = |(cols, rows): (u16, u16)| PtySize { rows, cols, pixel_width: 0, pixel_height: 0 };

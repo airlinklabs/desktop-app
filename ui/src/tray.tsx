@@ -15,7 +15,7 @@ export function Tray() {
   return (
     <section
       aria-label={t('Transfers')}
-      className="layer fixed end-3 bottom-3 z-30 flex max-h-[60vh] w-96 flex-col rounded-xl border bg-panel shadow-float"
+      className="layer fixed end-3 bottom-3 z-30 flex max-h-[60vh] w-96 max-w-[calc(100vw-1.5rem)] flex-col rounded-xl border bg-panel shadow-float"
     >
       <header className="flex items-center gap-2 border-b ps-4 pe-2 py-1.5">
         <h2 className="flex-1">{t('Transfers')}</h2>

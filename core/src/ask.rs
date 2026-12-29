@@ -22,6 +22,28 @@ pub enum Event {
     },
     /// A link of a panel waits in [`crate::app::App::take_links`].
     Link,
+    /// Another device came or went.
+    Devices,
+    /// A device was added.
+    Paired {
+        name: String,
+    },
+    /// The other devices took this one out.
+    Unpaired,
+    /// These saved things came from another device. Only for the core.
+    #[serde(skip)]
+    Merged(Vec<String>),
+    /// Somebody looks at a shared terminal, or stopped.
+    Guest {
+        share: String,
+        name: String,
+        state: &'static str,
+        write: bool,
+    },
+    GuestInput {
+        share: String,
+        data: String,
+    },
     /// Saved data changed without a request of the interface.
     Changed,
 }
@@ -38,6 +60,8 @@ pub enum Kind {
     Interactive,
     /// Files with these names exist already.
     Conflict,
+    /// Somebody wants to see a shared terminal.
+    Guest,
 }
 #[derive(Clone, Debug, Serialize)]
 pub struct Field {

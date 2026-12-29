@@ -41,6 +41,8 @@ pub struct App {
     linking: Mutex<Option<CancellationToken>>,
     /// Links of the panel that the interface did not take yet
     links: Mutex<Vec<crate::links::AppLink>>,
+    /// The other devices of the person, and guests
+    pub peers: Arc<crate::peers::Peers>,
 }
 
 #[derive(Deserialize)]
@@ -135,12 +137,23 @@ pub fn harmless(name: &str) -> bool {
 impl App {
     pub fn new(data: PathBuf, cache: PathBuf, store: Box<dyn KeyStore>, emit: Emit) -> Arc<Self> {
         let vault = Arc::new(Vault::new(data.join("vault.json"), store));
+        // Left behind by an app that was ended the hard way
+        let _ = std::fs::remove_dir_all(&cache);
+        Arc::new_cyclic(|app: &std::sync::Weak<Self>| {
+        let app = app.clone();
+        let emit: Emit = Arc::new(move |e| match e {
+            Event::Merged(keys) => {
+                if let Some(a) = app.upgrade() {
+                    a.merged(&keys);
+                }
+            }
+            e => emit(e),
+        });
         let asker = Arc::new(Asker::new(emit.clone()));
         let home = dirs::home_dir().map(|h| h.join(".ssh"));
         let ssh = Arc::new(Ssh::new(vault.clone(), asker.clone(), home));
-        // Left behind by an app that was ended the hard way
-        let _ = std::fs::remove_dir_all(&cache);
-        Arc::new(Self {
+        Self {
+            peers: crate::peers::Peers::new(vault.clone(), asker.clone(), device()),
             forwards: Arc::new(Forwards::new(ssh.clone(), emit)),
             transfers: Arc::new(Transfers::new(asker.clone())),
             sessions: Arc::default(),
@@ -152,7 +165,22 @@ impl App {
             vault,
             asker,
             ssh,
+        }
         })
+    }
+    /// Another device changed these things. What still runs with the old state ends.
+    fn merged(&self, keys: &[String]) {
+        for k in keys {
+            match k.split_once(':') {
+                Some(("panel", _)) => lock(&self.panels).clear(),
+                Some(("forward", id))
+                    if !self.vault.read(|d| d.forwards.iter().any(|f| f.id == id)).unwrap_or(true) =>
+                {
+                    self.forwards.stop(id);
+                }
+                _ => {}
+            }
+        }
     }
 
     // ── Vault ─────────────────────────────────────────────────────────────────
@@ -176,6 +204,9 @@ impl App {
                 "known": d.known.iter().map(|k| json!({
                     "host": k.host, "kind": k.kind, "fingerprint": k.fingerprint, "added": k.added,
                 })).collect::<Vec<_>>(),
+                "devices": d.devices.iter().map(|x| json!({
+                    "id": x.id, "name": x.name, "os": x.os, "added": x.added,
+                })).collect::<Vec<_>>(),
                 "panels": d.panels.iter().map(|p| json!({
                     "id": p.id, "name": p.name, "url": p.url, "user": p.user,
                 })).collect::<Vec<_>>(),
@@ -189,6 +220,7 @@ impl App {
         Ok(())
     }
     pub async fn disconnect(&self) {
+        self.peers.stop().await;
         self.forwards.stop_all();
         self.sessions.close_all();
         for v in self.transfers.list() {
@@ -573,6 +605,27 @@ impl App {
         Ok(self.sessions.run(w, |rx, out| async move { c.console(&server, rx, out).await }))
     }
 
+    /// A terminal that somebody else shares
+    pub fn open_guest(&self, code: String, sink: Sink) -> Result<String> {
+        crate::peers::Ticket::parse(&code, "watch")?;
+        let w = self.sessions.add(sink);
+        let peers = self.peers.clone();
+        Ok(self.sessions.run(w, |rx, out| peers.watch(code, rx, out)))
+    }
+    /// A host with its login for somebody else. A machine of a panel gets the address it has now.
+    pub async fn pass_make(&self, host: &str) -> Result<crate::pass::Made> {
+        if let Some(l) = self.vault.host(host)?.link {
+            match self.vm_host(&l.panel, &l.vm).await {
+                Err(e) if self.vault.host(host)?.address.is_empty() => return Err(e),
+                _ => {}
+            }
+        }
+        self.vault.read(|d| crate::pass::make(d, host))?
+    }
+    pub fn pass_take(&self, code: &str, password: &str) -> Result<String> {
+        self.vault.change(|d| crate::pass::take(d, code, password))
+    }
+
     // ── Files ─────────────────────────────────────────────────────────────────
     pub async fn fs(&self, p: &Place) -> Result<Fs> {
         Ok(match p {
@@ -620,11 +673,16 @@ impl App {
         if forever || *place != Place::Local {
             return self.fs(place).await?.remove(&paths).await;
         }
-        tokio::task::spawn_blocking(move || trash::delete_all(&paths))
-            .await
-            .map_err(|e| fail("io", e))?
-            .map_err(|e| fail("no_trash", e))?;
-        Ok(vec![])
+        #[cfg(target_os = "android")]
+        return Err(err("no_trash"));
+        #[cfg(not(target_os = "android"))]
+        {
+            tokio::task::spawn_blocking(move || trash::delete_all(&paths))
+                .await
+                .map_err(|e| fail("io", e))?
+                .map_err(|e| fail("no_trash", e))?;
+            Ok(vec![])
+        }
     }
     /// Copies files here, so they can be dragged into another program. Returns their paths.
     pub async fn stage(&self, from: Place, paths: Vec<String>) -> Result<Vec<String>> {
@@ -765,6 +823,8 @@ fn device() -> String {
         "Windows"
     } else if cfg!(target_os = "macos") {
         "macOS"
+    } else if cfg!(target_os = "android") {
+        "Android"
     } else {
         "Linux"
     };
@@ -784,7 +844,8 @@ fn vm_address(v: &Value, panel: &str) -> Result<(String, u16)> {
         list("networks").iter().find(|n| n["nat"] == false).and_then(|n| n["ip"].as_str().map(Into::into));
     own.map(|ip: String| (ip, 22)).ok_or_else(|| err("vm_no_ssh"))
 }
-/// The store that a person's system offers, or none for tests and portable use with a password.
+/// The store that a person's system offers.
+#[cfg(not(target_os = "android"))]
 pub fn system_store(name: &str) -> Box<dyn KeyStore> {
     Box::new(crate::vault::SystemStore(name.into()))
 }

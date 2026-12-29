@@ -10,6 +10,7 @@ use base64::engine::general_purpose::STANDARD as B64;
 use chacha20poly1305::aead::{Aead, KeyInit, Payload};
 use chacha20poly1305::{XChaCha20Poly1305, XNonce};
 use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
 use std::io::Write;
 use std::path::PathBuf;
 use std::sync::Mutex;
@@ -104,6 +105,28 @@ pub struct Panel {
     /// SHA-256 of a certificate that the person accepted.
     pub pin: Option<String>,
 }
+/// A device of the same person. All of them hold the same data and tell each other about changes.
+#[derive(Clone, Default, PartialEq, Debug, Serialize, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+pub struct Device {
+    /// Its public key. Only who holds the private one can speak as this device.
+    pub id: String,
+    pub name: String,
+    pub os: String,
+    /// Where it could be reached last
+    pub addresses: Vec<String>,
+    pub added: u64,
+}
+/// What only this device knows about itself. Never leaves it.
+#[derive(Clone, Default, Serialize, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+pub struct Me {
+    pub seed: String,
+    pub name: String,
+    pub port: u16,
+    /// Do not ask the router to open a port.
+    pub quiet: bool,
+}
 #[derive(Clone, Default, Serialize, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
 pub struct Data {
@@ -113,6 +136,10 @@ pub struct Data {
     pub forwards: Vec<Forward>,
     pub known: Vec<Known>,
     pub panels: Vec<Panel>,
+    pub devices: Vec<Device>,
+    /// When and by whom each thing was changed last, also for deleted ones. See [`crate::sync`].
+    pub stamps: BTreeMap<String, crate::sync::Stamp>,
+    pub me: Me,
 }
 
 /// Where the key of the vault is kept outside of the file.
@@ -121,13 +148,16 @@ pub trait KeyStore: Send + Sync {
     fn set(&self, v: &str) -> Result<()>;
     fn remove(&self) -> Result<()>;
 }
-/// The key store of the operating system.
+/// The key store of the operating system. On Android the app brings its own, see `app/src/phone.rs`.
+#[cfg(not(target_os = "android"))]
 pub struct SystemStore(pub String);
+#[cfg(not(target_os = "android"))]
 impl SystemStore {
     fn entry(&self) -> Result<keyring::Entry> {
         keyring::Entry::new("Airlink Desktop", &self.0).map_err(|e| fail("no_key_store", e))
     }
 }
+#[cfg(not(target_os = "android"))]
 impl KeyStore for SystemStore {
     fn get(&self) -> Result<Option<String>> {
         match self.entry()?.get_password() {
@@ -184,9 +214,11 @@ pub struct Vault {
     path: PathBuf,
     store: Box<dyn KeyStore>,
     open: Mutex<Option<Open>>,
+    /// Counts up with every change that other devices should hear about.
+    pub changes: tokio::sync::watch::Sender<u64>,
 }
 
-fn seal(key: &[u8; 32], about: &[u8], data: &[u8]) -> Result<(String, String)> {
+pub(crate) fn seal(key: &[u8; 32], about: &[u8], data: &[u8]) -> Result<(String, String)> {
     let nonce = random::<24>();
     let c = XChaCha20Poly1305::new(key.into())
         .encrypt(&XNonce::from(nonce), Payload { msg: data, aad: about })
@@ -234,7 +266,7 @@ fn wrap(password: &str, key: &[u8; 32]) -> Result<Lock> {
 
 impl Vault {
     pub fn new(path: PathBuf, store: Box<dyn KeyStore>) -> Self {
-        Self { path, store, open: Mutex::new(None) }
+        Self { path, store, open: Mutex::new(None), changes: Default::default() }
     }
     fn file(&self) -> Result<Option<File>> {
         match std::fs::read(&self.path) {
@@ -367,11 +399,36 @@ impl Vault {
         let mut open = lock(&self.open);
         let o = open.as_mut().ok_or_else(|| err("vault_locked"))?;
         let old = o.data.clone();
-        let r = f(&mut o.data).and_then(|r| self.save(o).map(|()| r));
+        let r = f(&mut o.data).and_then(|r| {
+            let shared = crate::sync::stamp(&old, &mut o.data);
+            self.save(o).map(|()| (r, shared))
+        });
         if r.is_err() {
             o.data = old;
         }
-        r
+        let (r, shared) = r?;
+        drop(open);
+        if shared {
+            self.changes.send_modify(|n| *n += 1);
+        }
+        Ok(r)
+    }
+    /// Takes over what another device knows better. Returns what changed here.
+    pub fn merge(&self, theirs: crate::sync::Items) -> Result<Vec<String>> {
+        let mut open = lock(&self.open);
+        let o = open.as_mut().ok_or_else(|| err("vault_locked"))?;
+        let old = o.data.clone();
+        let changed = crate::sync::merge(&mut o.data, theirs);
+        if changed.is_empty() {
+            return Ok(changed);
+        }
+        if let Err(e) = self.save(o) {
+            o.data = old;
+            return Err(e);
+        }
+        drop(open);
+        self.changes.send_modify(|n| *n += 1);
+        Ok(changed)
     }
     pub fn host(&self, id: &str) -> Result<Host> {
         self.read(|d| d.hosts.iter().find(|h| h.id == id).cloned())?.ok_or_else(|| err("host_missing"))

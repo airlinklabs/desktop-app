@@ -73,6 +73,21 @@ export interface Panel {
   url: string
   user: string
 }
+/** Another device of the same person, or this one */
+export interface Device {
+  id: string
+  name: string
+  os: string
+  added: number
+}
+export interface Around {
+  me: string | null
+  name: string
+  live: string[]
+  /** Whether the router may be asked for an open port, and whether it opened one */
+  router: boolean
+  open: boolean
+}
 export interface Saved {
   masterPassword: boolean
   hosts: Host[]
@@ -81,6 +96,7 @@ export interface Saved {
   forwards: Forward[]
   known: { host: string; kind: string; fingerprint: string; added: number }[]
   panels: Panel[]
+  devices: Device[]
 }
 export interface Transfer {
   id: string
@@ -110,7 +126,7 @@ export interface ForwardState {
 }
 export interface Question {
   id: string
-  kind: 'hostNew' | 'hostChanged' | 'password' | 'passphrase' | 'interactive' | 'conflict'
+  kind: 'hostNew' | 'hostChanged' | 'password' | 'passphrase' | 'interactive' | 'conflict' | 'guest'
   about: string
   detail: Record<string, any>
   fields: { label: string; echo: boolean }[]
@@ -144,6 +160,8 @@ export interface AppLink {
   host: string
   ticket: string
   connect: boolean
+  /** Instead of all of this: a code of another device */
+  code?: string
 }
 export interface Overview {
   servers: Server[]
@@ -155,10 +173,16 @@ export type Target =
   | { kind: 'host'; id: string }
   | { kind: 'serial'; panel: string; vm: string }
   | { kind: 'console'; panel: string; id: string }
+  | { kind: 'guest'; code: string }
 export type Note =
   | { t: 'live' }
   | { t: 'console'; message: any }
   | { t: 'link'; link: 'connecting' | 'direct' | 'relay' | 'offline' }
+  | { t: 'far' }
+  | { t: 'asked' }
+  | { t: 'size'; cols: number; rows: number }
+  | { t: 'write'; on: boolean }
+  | { t: 'fresh' }
   | { t: 'closed'; error: Failure | null; code: number | null }
 
 /** The same class as in the panel, so its texts and forms work here too. */
@@ -185,6 +209,11 @@ interface Events {
   edited: { name: string; error: Failure | null }
   link: null
   changed: null
+  devices: null
+  paired: { name: string }
+  unpaired: null
+  guest: { share: string; name: string; state: 'joined' | 'left'; write: boolean }
+  guestInput: { share: string; data: string }
 }
 export type CoreEvent = { [K in keyof Events]: { type: K; data: Events[K] } }[keyof Events]
 export const onCore = (f: (e: CoreEvent) => void) => listen<CoreEvent>('core', (e) => f(e.payload))

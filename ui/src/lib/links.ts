@@ -11,6 +11,8 @@ import { openOnce } from './tabs.ts'
 import { loadOf, thing } from './things.tsx'
 
 /** The dialog that connects a panel, with what is already known about it. */
+/** The dialog for codes of other devices, empty to type one in */
+export const code = store<string | null>(null)
 export const connecting = store<{ url?: string; ticket?: AppLink } | null>(null)
 
 export type Target =
@@ -96,6 +98,11 @@ async function keyOf(p: Panel, id: string) {
 /** Links with which the panel opens something here. They wait until the vault is open. */
 export async function follow() {
   for (const l of await call<AppLink[]>('links_take')) {
+    if (l.code) {
+      void call('front')
+      code.set(l.code)
+      continue
+    }
     const p = byHost(l.host)
     if (l.connect || !p) {
       void call('front')

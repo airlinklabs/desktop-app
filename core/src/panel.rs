@@ -103,9 +103,23 @@ impl ServerCertVerifier for Look {
         self.0.supported_verify_schemes()
     }
 }
+#[cfg(not(target_os = "android"))]
+fn system_roots() -> Vec<CertificateDer<'static>> {
+    rustls_native_certs::load_native_certs().certs
+}
+/// Android keeps one file for each authority. Newer versions have them in a part that is updated on its own.
+#[cfg(target_os = "android")]
+fn system_roots() -> Vec<CertificateDer<'static>> {
+    let dirs = ["/apex/com.android.conscrypt/cacerts", "/system/etc/security/cacerts"];
+    let files = dirs.iter().find_map(|d| std::fs::read_dir(d).ok()).into_iter().flatten().flatten();
+    files
+        .filter_map(|f| std::fs::read(f.path()).ok())
+        .flat_map(|b| CertificateDer::pem_slice_iter(&b).filter_map(Result::ok).collect::<Vec<_>>())
+        .collect()
+}
 fn verifier(ca: Option<&str>) -> Result<Arc<WebPkiServerVerifier>> {
     let mut roots = RootCertStore::empty();
-    roots.add_parsable_certificates(rustls_native_certs::load_native_certs().certs);
+    roots.add_parsable_certificates(system_roots());
     if let Some(ca) = ca {
         for c in CertificateDer::pem_slice_iter(ca.as_bytes()) {
             let c = c.map_err(|e| fail("panel_certificate", e))?;

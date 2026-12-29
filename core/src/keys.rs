@@ -8,6 +8,10 @@ use russh::keys::{Algorithm, HashAlg, PrivateKey, PublicKey};
 pub fn fingerprint(k: &PublicKey) -> String {
     k.fingerprint(HashAlg::Sha256).to_string()
 }
+/// The fingerprint of a public key in the format of OpenSSH.
+pub fn print_of(public: &str) -> Option<String> {
+    PublicKey::from_openssh(public).ok().map(|k| fingerprint(&k))
+}
 pub fn kind(a: &Algorithm) -> String {
     match a {
         Algorithm::Ed25519 => "Ed25519".into(),

@@ -12,6 +12,7 @@ import {
 import { useEffect, useRef, useState } from 'react'
 import { useDrop } from '../lib/drag.ts'
 import { call, failure, openTerminal } from '../lib/ipc.ts'
+import { attach } from '../lib/share.ts'
 import { isOn, stateOf } from '../lib/state.ts'
 import type { Pane } from '../lib/tabs.ts'
 import type { Line, Stats } from '../panel/lib/console.ts'
@@ -29,6 +30,7 @@ import {
   toast,
 } from '../panel/ui/core.tsx'
 import TerminalView, { type TerminalHandle, type View } from '../panel/ui/terminal.tsx'
+import { Sharing } from './sharing.tsx'
 import { typing } from './term.tsx'
 
 const LIMIT = 10_000
@@ -190,8 +192,15 @@ export function ConsolePane({ pane, active, visible }: { pane: Pane; active: boo
           />
         </span>
       </div>
+      <Sharing pane={pane.id} />
       <div className="relative min-h-0 flex-1">
-        <TerminalView handle={handle} buffer={buffer} view={view} onScroll={setEnd} />
+        <TerminalView
+          handle={handle}
+          buffer={buffer}
+          view={view}
+          onScroll={setEnd}
+          onTerm={(x) => attach(pane.id, x, (c) => typing.get(pane.id)?.(c), true)}
+        />
         {!end && (
           <Button
             size="sm"

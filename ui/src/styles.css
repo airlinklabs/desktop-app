@@ -46,3 +46,11 @@ textarea,
 [data-strip][data-over] {
   outline-offset: -3px;
 }
+/* The camera shows through while a code is scanned. */
+.scanning,
+.scanning body {
+  background: transparent !important;
+}
+.scanning body > :not([data-scanner]) {
+  visibility: hidden;
+}

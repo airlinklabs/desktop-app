@@ -1,7 +1,8 @@
 import { Folder, Play, SquareTerminal } from 'lucide-react'
 import { type ReactNode, useEffect, useMemo, useRef, useState } from 'react'
-import { overviews, saved } from './lib/core.ts'
+import { here, overviews, saved } from './lib/core.ts'
 import { files, localShell } from './lib/open.ts'
+import { isPhone } from './lib/phone.ts'
 import { tabs } from './lib/tabs.ts'
 import { listThings, type Thing, ThingIcon } from './lib/things.tsx'
 import { t } from './panel/lib/i18n.ts'
@@ -57,17 +58,21 @@ function Inner({ where }: { where: boolean }) {
         files: () => x.ways[1].run(where),
       })
     out.push(
-      {
-        key: 'local',
-        name: t('Local terminal'),
-        sub: t('This computer'),
-        icon: <SquareTerminal />,
-        run: () => localShell(where),
-      },
+      ...(isPhone
+        ? []
+        : [
+            {
+              key: 'local',
+              name: t('Local terminal'),
+              sub: here(),
+              icon: <SquareTerminal />,
+              run: () => localShell(where),
+            },
+          ]),
       {
         key: 'files',
         name: t('Files'),
-        sub: t('This computer'),
+        sub: here(),
         icon: <Folder />,
         run: () => files({ kind: 'local' }, '', where),
       },
@@ -130,7 +135,7 @@ function Inner({ where }: { where: boolean }) {
         ))}
         {!hits.length && <li className="px-3 py-6 text-center text-dim">{t('Nothing found')}</li>}
       </ul>
-      <p className="border-t px-3 pt-2.5 text-xs text-dim">
+      <p className="border-t px-3 pt-2.5 pointer-coarse:hidden text-xs text-dim">
         {t('Enter opens. Shift+Enter opens the files, or inserts a snippet without running it.')}
       </p>
     </Dialog>

@@ -69,6 +69,9 @@ impl Files for Local {
         true
     }
     async fn home(&self) -> Result<String> {
+        if cfg!(target_os = "android") {
+            return Ok("/storage/emulated/0".into());
+        }
         let h = dirs::home_dir().ok_or_else(|| err("file_not_found"))?;
         let h = h.to_string_lossy();
         Ok(if cfg!(windows) { h.replace('\\', "/") } else { h.into_owned() })

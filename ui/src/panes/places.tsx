@@ -1,6 +1,6 @@
 import { Download, FileText, Folder, HardDrive, House, Image, Monitor, SquareTerminal } from 'lucide-react'
 import { type ReactNode, useEffect, useState } from 'react'
-import { saved } from '../lib/core.ts'
+import { here, saved } from '../lib/core.ts'
 import { carry, type Load } from '../lib/dock.ts'
 import { useDrop } from '../lib/drag.ts'
 import { call, type Entry, type Place } from '../lib/ipc.ts'
@@ -37,7 +37,7 @@ export function Places({
   path: string
   go: ((p: Place, path: string) => void) | null
 }) {
-  const [here, setHere] = useState(known)
+  const [mine, setHere] = useState(known)
   const s = saved.use()
   const all = useThings()
   useEffect(() => void local().then(setHere, () => {}), [])
@@ -103,7 +103,7 @@ export function Places({
           )
         )
       })}
-      <Title>{t('This computer')}</Title>
+      <Title>{here()}</Title>
       <Row
         name={t('Local terminal')}
         icon={<SquareTerminal />}
@@ -114,11 +114,11 @@ export function Places({
         })}
         go={() => void localShell()}
       />
-      {here && (
+      {mine && (
         <>
-          {row(pc, here.home, t('Home folder'), <House />)}
-          {here.folders.map((f) => row(pc, join(here.home, f), names[f]!, icons[f]))}
-          {here.drives.map((d) => row(pc, d, d === '/' ? t('Computer') : d, <HardDrive />))}
+          {row(pc, mine.home, t('Home folder'), <House />)}
+          {mine.folders.map((f) => row(pc, join(mine.home, f), names[f]!, icons[f]))}
+          {mine.drives.map((d) => row(pc, d, d === '/' ? t('Computer') : d, <HardDrive />))}
         </>
       )}
     </nav>

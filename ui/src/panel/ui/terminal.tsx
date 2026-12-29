@@ -78,11 +78,14 @@ export default function TerminalView({
   buffer,
   view,
   onScroll,
+  onTerm,
 }: {
   handle: RefObject<TerminalHandle | null>
   buffer: RefObject<Line[]>
   view: View
   onScroll: (atEnd: boolean) => void
+  /** The terminal behind it, and what to do when it goes away */
+  onTerm?: (x: Terminal) => () => void
 }) {
   const box = useRef<HTMLDivElement>(null)
   const log = useRef<HTMLDivElement>(null)
@@ -127,6 +130,7 @@ export default function TerminalView({
     })
     drawFast(x)
     term.current = x
+    const gone = onTerm?.(x)
     let queue = ''
     let partial = ''
     let drawn = false
@@ -228,6 +232,7 @@ export default function TerminalView({
     ro.observe(el)
     void document.fonts?.ready.then(size)
     return () => {
+      gone?.()
       clearTimeout(told)
       cancelAnimationFrame(frame)
       scroll.dispose()

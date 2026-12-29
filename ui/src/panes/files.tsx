@@ -6,6 +6,7 @@ import {
   ChevronDown,
   ChevronRight,
   ChevronUp,
+  EllipsisVertical,
   File,
   FileArchive,
   FileAudio,
@@ -38,12 +39,15 @@ import {
   samePlace,
   sorted,
 } from '../lib/path.ts'
+import { isPhone, isTouch, phone, useNarrow } from '../lib/phone.ts'
 import { setLocal, useLocal } from '../lib/prefs.ts'
 import { leading, openOnce, open as openPane, type Pane, patchPane } from '../lib/tabs.ts'
+import { ApiError } from '../panel/lib/fail.ts'
 import { canExtract, kindOf } from '../panel/lib/files.ts'
 import { bytes, dateTime } from '../panel/lib/format.ts'
 import { t } from '../panel/lib/i18n.ts'
 import {
+  Button,
   ContextMenu,
   clsx,
   confirm,
@@ -62,7 +66,8 @@ import {
   toastError,
 } from '../panel/ui/core.tsx'
 
-const ROW = 32
+/** Fingers need more room. */
+const ROW = isTouch() ? 48 : 32
 const CELL = { w: 116, h: 108 }
 
 export function icon(e: Pick<Entry, 'name' | 'dir' | 'kind'>, className: string) {
@@ -120,6 +125,8 @@ export function FilesPane({ pane, active, visible }: { pane: Pane; active: boole
         setError(null)
       }
       try {
+        if (isPhone && place.kind === 'local' && !(await phone<{ ok: boolean }>('files')).ok)
+          throw new ApiError(0, 'phone_files')
         const dir = path || (await call<string>('fs_home', { place }))
         const l = await call<Entry[]>('fs_list', { place, path: dir })
         if (mine !== turn.current) return
@@ -134,7 +141,7 @@ export function FilesPane({ pane, active, visible }: { pane: Pane; active: boole
           if (w[0]) setCursor(w[0])
         } else setChosen((c) => new Set([...c].filter((n) => names.has(n))))
       } catch (e) {
-        if (mine === turn.current && !quiet) setError(e)
+        if (mine === turn.current && (!quiet || codeOf(e) === 'phone_files')) setError(e)
       }
       if (mine === turn.current) setLoading(false)
     },
@@ -159,9 +166,11 @@ export function FilesPane({ pane, active, visible }: { pane: Pane; active: boole
     const focus = () => visible && void read(true)
     touched.addEventListener('files', again)
     window.addEventListener('focus', focus)
+    document.addEventListener('visibilitychange', focus)
     return () => {
       touched.removeEventListener('files', again)
       window.removeEventListener('focus', focus)
+      document.removeEventListener('visibilitychange', focus)
     }
   }, [read, visible])
   useEffect(() => {
@@ -321,6 +330,11 @@ export function FilesPane({ pane, active, visible }: { pane: Pane; active: boole
     const [i, j] = [index(a), index(b)].sort((x, y) => x - y) as [number, number]
     return new Set(shown.slice(Math.max(0, i), j + 1).map((e) => e.name))
   }
+  /** A finger opens. Once something is selected, it selects more. */
+  const tap = (e: Entry) => {
+    if (chosen.size) choose(e.name, { ctrl: true, shift: false })
+    else void openEntry(e)
+  }
   const choose = (n: string, m: { ctrl: boolean; shift: boolean }) => {
     setCursor(n)
     if (m.shift && anchor.current) return setChosen(range(anchor.current, n))
@@ -460,6 +474,19 @@ export function FilesPane({ pane, active, visible }: { pane: Pane; active: boole
     addEventListener('pointercancel', end)
   }
   const press = (e: React.PointerEvent, x: Entry) => {
+    if (e.pointerType === 'touch') {
+      // Selected a moment before the menu of a long press opens, which is about what is selected.
+      const timer = setTimeout(() => !chosen.has(x.name) && choose(x.name, { ctrl: true, shift: false }), 350)
+      const no = () => clearTimeout(timer)
+      for (const k of ['pointerup', 'pointercancel', 'pointermove'] as const)
+        addEventListener(
+          k,
+          (m) =>
+            (k !== 'pointermove' || Math.hypot(m.clientX - e.clientX, m.clientY - e.clientY) > 8) && no(),
+          { once: k !== 'pointermove', signal: AbortSignal.timeout(600) },
+        )
+      return
+    }
     const grip = (e.target as HTMLElement).closest('[data-grip]') || chosen.has(x.name)
     if (!grip) return frame(e)
     e.stopPropagation()
@@ -486,6 +513,8 @@ export function FilesPane({ pane, active, visible }: { pane: Pane; active: boole
     { label: t('New folder'), icon: <Folder />, onClick: () => setMaking('dir') },
     { label: t('New file'), icon: <FileText />, onClick: () => setMaking('file') },
   ]
+  const narrow = useNarrow()
+  const [seek, setSeek] = useState(false)
   const menu: (MenuItem | '-' | false | null | undefined)[] = files
     ? [
         one && { label: t('Open'), onClick: () => void openEntry(one) },
@@ -528,6 +557,11 @@ export function FilesPane({ pane, active, visible }: { pane: Pane; active: boole
       ]
     : [
         ...newMenu,
+        narrow && { label: t('Search'), onClick: () => setSeek(true) },
+        narrow && {
+          label: grid ? t('List') : t('Icons'),
+          onClick: () => setLocal({ view: grid ? 'list' : 'grid' }),
+        },
         '-',
         { label: t('Paste'), disabled: !cut, onClick: () => void paste({ place, dir: path }) },
         { label: t('Select all'), onClick: () => setChosen(new Set(shown.map((e) => e.name))) },
@@ -566,20 +600,24 @@ export function FilesPane({ pane, active, visible }: { pane: Pane; active: boole
     <div ref={root} className="flex h-full min-h-0 bg-panel" onKeyDown={keys}>
       <div className="flex min-w-0 flex-1 flex-col">
         <div className="flex min-h-11 flex-none items-center gap-0.5 border-b px-1.5">
-          <IconButton
-            size="sm"
-            label={t('Back')}
-            disabled={!past.current.back.length}
-            icon={<ArrowLeft className="size-4 rtl:-scale-x-100" />}
-            onClick={() => walk('back')}
-          />
-          <IconButton
-            size="sm"
-            label={t('Forward')}
-            disabled={!past.current.forward.length}
-            icon={<ArrowRight className="size-4 rtl:-scale-x-100" />}
-            onClick={() => walk('forward')}
-          />
+          {!narrow && (
+            <>
+              <IconButton
+                size="sm"
+                label={t('Back')}
+                disabled={!past.current.back.length}
+                icon={<ArrowLeft className="size-4 rtl:-scale-x-100" />}
+                onClick={() => walk('back')}
+              />
+              <IconButton
+                size="sm"
+                label={t('Forward')}
+                disabled={!past.current.forward.length}
+                icon={<ArrowRight className="size-4 rtl:-scale-x-100" />}
+                onClick={() => walk('forward')}
+              />
+            </>
+          )}
           <IconButton
             size="sm"
             label={t('Up')}
@@ -587,12 +625,14 @@ export function FilesPane({ pane, active, visible }: { pane: Pane; active: boole
             icon={<ArrowUp className="size-4" />}
             onClick={up}
           />
-          <IconButton
-            size="sm"
-            label={t('Refresh')}
-            icon={<RotateCw className={clsx('size-4', loading && 'animate-spin')} />}
-            onClick={() => read()}
-          />
+          {!narrow && (
+            <IconButton
+              size="sm"
+              label={t('Refresh')}
+              icon={<RotateCw className={clsx('size-4', loading && 'animate-spin')} />}
+              onClick={() => read()}
+            />
+          )}
           {address !== null ? (
             <form
               className="mx-1 min-w-0 flex-1"
@@ -640,6 +680,7 @@ export function FilesPane({ pane, active, visible }: { pane: Pane; active: boole
             </nav>
           )}
           <form
+            hidden={narrow && !seek && !query}
             className={clsx('relative min-w-9', wide ? 'w-44' : 'w-28')}
             onSubmit={(e) => {
               e.preventDefault()
@@ -669,23 +710,25 @@ export function FilesPane({ pane, active, visible }: { pane: Pane; active: boole
               }}
             />
           </form>
-          <IconButton
-            size="sm"
-            label={grid ? t('List') : t('Icons')}
-            icon={grid ? <List className="size-4" /> : <LayoutGrid className="size-4" />}
-            onClick={() => setLocal({ view: grid ? 'list' : 'grid' })}
-          />
+          {!narrow && (
+            <IconButton
+              size="sm"
+              label={grid ? t('List') : t('Icons')}
+              icon={grid ? <List className="size-4" /> : <LayoutGrid className="size-4" />}
+              onClick={() => setLocal({ view: grid ? 'list' : 'grid' })}
+            />
+          )}
           <Menu
             trigger={
               <button
                 type="button"
-                aria-label={t('New')}
-                className="grid size-8 flex-none place-items-center rounded-md hover:bg-raise"
+                aria-label={narrow ? t('More actions') : t('New')}
+                className="grid size-8 flex-none place-items-center rounded-md hover:bg-raise pointer-coarse:size-11"
               >
-                <Plus className="size-4" />
+                {narrow ? <EllipsisVertical className="size-5" /> : <Plus className="size-4" />}
               </button>
             }
-            items={newMenu}
+            items={narrow ? menu : newMenu}
           />
         </div>
         {!grid && !found && (
@@ -696,7 +739,21 @@ export function FilesPane({ pane, active, visible }: { pane: Pane; active: boole
             {wide && head('mode', t('Permissions'))}
           </div>
         )}
-        <ContextMenu className="min-h-0 flex-1" items={found ? [] : menu}>
+        {codeOf(error) === 'phone_files' && (
+          <EmptyState
+            title={t('Files of this phone')}
+            hint={t('Android asks you once whether Airlink may see and change them.')}
+            action={
+              <Button variant="primary" onClick={() => void phone('askFiles').catch(toastError)}>
+                {t('Allow access')}
+              </Button>
+            }
+          />
+        )}
+        <ContextMenu
+          className={codeOf(error) === 'phone_files' ? 'hidden' : 'min-h-0 flex-1'}
+          items={found ? [] : menu}
+        >
           <div
             ref={(el) => {
               scroll.current = el
@@ -776,7 +833,11 @@ export function FilesPane({ pane, active, visible }: { pane: Pane; active: boole
                             choose(e.name, { ctrl: false, shift: false })
                           press(x, e)
                         }}
-                        onClick={(x) => choose(e.name, { ctrl: x.ctrlKey || x.metaKey, shift: x.shiftKey })}
+                        onClick={(x) =>
+                          (x.nativeEvent as PointerEvent).pointerType === 'touch'
+                            ? tap(e)
+                            : choose(e.name, { ctrl: x.ctrlKey || x.metaKey, shift: x.shiftKey })
+                        }
                         onOpen={() => void openEntry(e)}
                         onRename={(n) => void rename(e.name, n)}
                       />
@@ -794,6 +855,29 @@ export function FilesPane({ pane, active, visible }: { pane: Pane; active: boole
             )}
           </div>
         </ContextMenu>
+        {/* What was copied elsewhere waits here, because a phone has no Ctrl+V. */}
+        {narrow && cut && (
+          <div className="flex flex-none items-center gap-2 border-t bg-info/15 px-3 py-2">
+            <span className="min-w-0 flex-1 truncate text-sm">
+              {cut.paths.length === 1
+                ? base(cut.paths[0]!)
+                : t('{n, plural, one {# item} other {# items}}', { n: cut.paths.length })}
+            </span>
+            <Button size="sm" onClick={() => clipboard.set(null)}>
+              {t('Cancel')}
+            </Button>
+            <Button
+              size="sm"
+              variant="primary"
+              onClick={async () => {
+                await paste({ place, dir: path })
+                clipboard.set(null)
+              }}
+            >
+              {t('Paste here')}
+            </Button>
+          </div>
+        )}
         <p role="status" className="flex h-7 flex-none items-center gap-3 border-t px-4 text-xs text-dim">
           <span>{t('{n, plural, one {# item} other {# items}}', { n: shown.length })}</span>
           {files && (

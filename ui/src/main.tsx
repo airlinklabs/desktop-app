@@ -7,6 +7,7 @@ import { receive } from './lib/drag.ts'
 import { codes } from './lib/errors.ts'
 import { call, type Status } from './lib/ipc.ts'
 import { carryLink } from './lib/links.ts'
+import { listenShares } from './lib/share.ts'
 import { addTexts } from './panel/lib/errors.ts'
 import { pickLocale, setLocale, t, useLocale } from './panel/lib/i18n.ts'
 import { apply } from './panel/lib/prefs.ts'
@@ -164,6 +165,7 @@ window.open = ((url?: string | URL) => {
   return null
 }) as typeof window.open
 listen()
+listenShares()
 receive(carryLink)
 await setLocale(pickLocale(localStorage.getItem('airlink.locale')))
 createRoot(document.getElementById('root')!).render(

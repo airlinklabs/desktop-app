@@ -26,7 +26,12 @@
       "csp": "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; connect-src ipc: http://ipc.localhost; base-uri 'none'; form-action 'none'"
     }
   },
-  "plugins": { "deep-link": { "desktop": { "schemes": ["airlink"] } } },
+  "plugins": {
+    "deep-link": {
+      "desktop": { "schemes": ["airlink"] },
+      "mobile": [{ "scheme": ["airlink"], "appLink": false }]
+    }
+  },
   "bundle": {
     "active": true,
     "targets": ["deb", "rpm", "appimage", "nsis", "dmg"],
