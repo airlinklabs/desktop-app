@@ -643,7 +643,7 @@ pub fn run() {
         .plugin(tauri_plugin_updater::Builder::new().build())
         .on_window_event(closing);
     #[cfg(mobile)]
-    let b = b.plugin(tauri_plugin_barcode_scanner::init()).plugin(phone::init());
+    let b = b.plugin(phone::init());
     let r = b
         .plugin(stays())
         .plugin(tauri_plugin_deep_link::init())

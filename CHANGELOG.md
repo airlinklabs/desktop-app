@@ -1,5 +1,12 @@
 # Changes
 
+## [0.5.1]
+
+- Phone: scanning a QR code no longer closes the app. It works without services of Google now
+- Phone: what you type appears at once and only once, also with suggestions, corrections and swiping. The cursor is where you type
+- Phone: letters in a terminal no longer overlap. A shared terminal stays readable: move it with one finger, make it larger or smaller with two
+- Phone: hold a finger on a word or path to select it, and hold an arrow key to repeat it. All keys of the row fit on the screen
+
 ## [0.5.0]
 
 - Your devices and the guests of a shared terminal now reach each other in every network: another Wi-Fi, mobile data or on the way. They look for a direct way, and where there is none, a relay passes on the encrypted data

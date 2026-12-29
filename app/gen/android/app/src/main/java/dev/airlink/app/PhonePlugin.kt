@@ -157,6 +157,14 @@ class PhonePlugin(private val activity: Activity) : Plugin(activity) {
     null
   }
 
+  /** Where the person can allow the camera again */
+  @Command
+  fun settings(invoke: Invoke) = answer(invoke) {
+    val own = Uri.parse("package:${activity.packageName}")
+    activity.startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, own))
+    null
+  }
+
   /** Back on the first page: out of sight, but what is open stays open. */
   @Command
   fun home(invoke: Invoke) = answer(invoke) {

@@ -4,6 +4,7 @@ import android.content.Context
 import android.net.wifi.WifiManager
 import android.os.Bundle
 import android.view.View
+import android.webkit.WebView
 import androidx.activity.enableEdgeToEdge
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
@@ -25,6 +26,13 @@ class MainActivity : TauriActivity() {
       v.setPadding(i.left, i.top, i.right, i.bottom)
       WindowInsetsCompat.CONSUMED
     }
+  }
+
+  override fun onWebViewCreate(webView: WebView) {
+    super.onWebViewCreate(webView)
+    // Otherwise small text is drawn larger than the page is told, and the letters of a terminal overlap.
+    webView.settings.minimumFontSize = 1
+    webView.settings.minimumLogicalFontSize = 1
   }
 
   override fun onStart() {

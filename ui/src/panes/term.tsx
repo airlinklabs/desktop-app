@@ -24,13 +24,15 @@ import { placeName, questions, saved } from '../lib/core.ts'
 import { type Cargo, copy as send, useDrop } from '../lib/drag.ts'
 import { call, codeOf, failure, openTerminal, type Target } from '../lib/ipc.ts'
 import { quoted } from '../lib/path.ts'
-import { isTouch, useTouch } from '../lib/phone.ts'
+import { isPhone, isTouch, useTouch } from '../lib/phone.ts'
 import { getLocal, setLocal, useLocal } from '../lib/prefs.ts'
 import { attach, start as share } from '../lib/share.ts'
 import type { Pane } from '../lib/tabs.ts'
 import { Sharing } from './sharing.tsx'
-import { fingers, KeyRow, type Mods, modded } from './touch.tsx'
+import { fingers, KeyRow, keyboard, type Mods, modded } from './touch.tsx'
 
+/** Smaller letters of a shared terminal cannot be read on a phone. Then only a part of it is on the screen. */
+const READABLE = 10
 const mac = navigator.platform.startsWith('Mac')
 /** Terminals that take text from elsewhere, for example snippets. */
 export const typing = new Map<string, (text: string) => void>()
@@ -61,6 +63,8 @@ export function TermPane({ pane, active, visible }: { pane: Pane; active: boolea
   const find = useRef<SearchAddon | null>(null)
   const session = useRef<string | null>(null)
   const connect = useRef<() => void>(() => {})
+  /** What the keyboard of the phone wrote so far is no longer the end of the line. */
+  const endLine = useRef(() => {})
   const toShell = useRef<(data: string) => void>(() => {})
   const paste = useRef<(text?: string) => Promise<void>>(async () => {})
   const [state, setState] = useState<State>({ t: 'connecting' })
@@ -69,9 +73,13 @@ export function TermPane({ pane, active, visible }: { pane: Pane; active: boolea
   const mode = useMode()
 
   useEffect(() => {
+    // Android has none of the usual fonts for terminals, only others under their names.
+    const family = getComputedStyle(document.documentElement).getPropertyValue(
+      isPhone ? '--font-mono' : '--font-console',
+    )
     const x = new Terminal({
       theme: colors(),
-      fontFamily: getComputedStyle(document.documentElement).getPropertyValue('--font-console'),
+      fontFamily: family,
       fontSize: getLocal().fontSize,
       lineHeight: 1.2,
       cursorStyle: getLocal().cursor,
@@ -101,6 +109,19 @@ export function TermPane({ pane, active, visible }: { pane: Pane; active: boolea
     drawFast(x)
     term.current = x
     find.current = s
+    // The size of a shared terminal belongs to the other side. If it is larger than the phone, the cursor stays in
+    // view until somebody looks elsewhere.
+    let elsewhere = false
+    const follow = () => {
+      const el = box.current
+      const own = el?.querySelector('.xterm-screen')
+      if (!guest || elsewhere || !el || !own?.clientWidth) return
+      const [w, h] = [own.clientWidth / x.cols, own.clientHeight / x.rows]
+      const near = (now: number, room: number, at: number, step: number) =>
+        at < now ? Math.max(0, at - step) : at + step > now + room ? at + step - room : now
+      el.scrollLeft = near(el.scrollLeft, el.clientWidth, x.buffer.active.cursorX * w, w * 4)
+      el.scrollTop = near(el.scrollTop, el.clientHeight, x.buffer.active.cursorY * h, h * 2)
+    }
     fit.current = () => {
       // A hidden terminal has no size. It keeps the last one.
       if (!box.current?.offsetWidth || !box.current.offsetHeight) return
@@ -112,12 +133,27 @@ export function TermPane({ pane, active, visible }: { pane: Pane; active: boolea
         (box.current.offsetWidth - 24) / own.clientWidth,
         (box.current.offsetHeight - 16) / own.clientHeight,
       )
-      const next = Math.max(5, Math.min(getLocal().fontSize, Math.floor(x.options.fontSize! * by * 2) / 2))
+      const whole = Math.floor(x.options.fontSize! * by * 2) / 2
+      const mine = getLocal().fontSize
+      const next = isTouch() && whole < READABLE ? mine : Math.max(5, Math.min(mine, whole))
       if (next !== x.options.fontSize) x.options.fontSize = next
+      requestAnimationFrame(() => {
+        // The box of the terminal is as large as its picture, so there is something to move.
+        const { clientWidth: w, clientHeight: h } = box.current?.querySelector('.xterm-screen') ?? {}
+        if (!w || !h || !x.element) return
+        x.element.style.width = `max(100%, ${w + 20}px)`
+        x.element.style.height = `max(100%, ${h + 12}px)`
+        follow()
+      })
     }
     fit.current()
+    let gone = false
+    let still = () => {}
     // The font arrives later than the page.
-    void document.fonts.ready.then(() => {
+    void document.fonts.load(`13px ${family}`).then(() => {
+      if (gone) return
+      // Measures again only if something changes.
+      x.options.fontFamily = `${family}, monospace`
       x.clearTextureAtlas()
       fit.current()
     })
@@ -148,7 +184,6 @@ export function TermPane({ pane, active, visible }: { pane: Pane; active: boolea
       x.focus()
     }
     toShell.current = write
-    let gone = false
     let round = 0
     const open = async () => {
       const mine = ++round
@@ -213,7 +248,11 @@ export function TermPane({ pane, active, visible }: { pane: Pane; active: boolea
     }
     void open()
 
-    x.onData(write)
+    x.onData((data) => {
+      elsewhere = false
+      follow()
+      write(data)
+    })
     x.onBinary(write)
     x.onResize(({ cols, rows }) => {
       if (session.current) void call('term_size', { id: session.current, cols, rows }).catch(() => {})
@@ -254,13 +293,16 @@ export function TermPane({ pane, active, visible }: { pane: Pane; active: boolea
       )
     })
     if (isTouch()) {
-      // Suggestions of the keyboard would change commands.
-      const field = x.textarea!
-      field.autocapitalize = 'none'
-      field.setAttribute('autocorrect', 'off')
-      field.setAttribute('autocomplete', 'off')
-      fingers(box.current!, x, write)
+      endLine.current = keyboard(box.current!, x)
+      still = fingers(box.current!, x, write, {
+        size: () => getLocal().fontSize,
+        set: (n) => setLocal({ fontSize: Math.max(8, Math.min(28, n)) }),
+        moved: () => {
+          elsewhere = true
+        },
+      })
     }
+    x.onCursorMove(follow)
     const unshare = guest ? () => {} : attach(pane.id, x, write)
     typing.set(pane.id, (text) => {
       x.focus()
@@ -270,6 +312,7 @@ export function TermPane({ pane, active, visible }: { pane: Pane; active: boolea
     see.observe(box.current!)
     return () => {
       gone = true
+      still()
       unshare()
       see.disconnect()
       typing.delete(pane.id)
@@ -444,6 +487,7 @@ export function TermPane({ pane, active, visible }: { pane: Pane; active: boolea
           term={() => term.current}
           type={(d) => {
             term.current?.focus()
+            endLine.current()
             toShell.current(d)
           }}
           mods={{ current: mods.current, set: setMods }}

@@ -5,7 +5,7 @@ import type { Entry } from '../src/lib/ipc.ts'
 import { readLink } from '../src/lib/links.ts'
 import { badName, base, crumbs, join, parent, quoted, rights, sorted } from '../src/lib/path.ts'
 import { layout, leaves, MAX, type Pane, steps, type Tabs } from '../src/lib/tabs.ts'
-import { modded } from '../src/panes/touch.tsx'
+import { modded, retype, wordAt } from '../src/panes/touch.tsx'
 import { parseTarget } from '../src/views/hosts.tsx'
 
 const pane = (id: string): Pane => ({
@@ -131,6 +131,22 @@ test('links of the panel', () => {
     expect(of(`/servers/ab12/files?take=${take(bad)}`)).toBeUndefined()
   expect(readLink('https://example.com/news/1')).toBeNull()
   expect(readLink('javascript:alert(1)')).toBeNull()
+})
+
+test('what the keyboard of a phone changes reaches the shell once', () => {
+  let shell = ''
+  let sent = ''
+  for (const now of ['h', 'he', 'hel', 'help', 'hello', 'hello ', 'Hallo ', 'Hallo 😀', 'Hallo ']) {
+    for (const c of retype(sent, now)) shell = c === '\x7f' ? [...shell].slice(0, -1).join('') : shell + c
+    sent = now
+    expect(shell).toBe(now)
+  }
+  expect(retype('ls', 'ls\n')).toBe('\r')
+})
+test('holding a finger down selects what belongs together', () => {
+  const l = 'see (/var/log/syslog) now'
+  expect(l.slice(...((a) => [a[0], a[0] + a[1]] as const)(wordAt(l, 9)))).toBe('/var/log/syslog')
+  expect(wordAt(l, 3)).toEqual([3, 1])
 })
 
 test('keys of the row on a phone are applied to what is typed', () => {
