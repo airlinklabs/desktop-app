@@ -1,14 +1,16 @@
-import { Boxes, Cpu, Folder, Globe, Play, Server, SquareTerminal } from 'lucide-react'
+import { Folder, Play, SquareTerminal } from 'lucide-react'
 import { type ReactNode, useEffect, useMemo, useRef, useState } from 'react'
-import { hostName, overviews, saved } from './lib/core.ts'
-import { files, localShell, serverConsole, shell, vmFiles, vmShell } from './lib/open.ts'
+import { overviews, saved } from './lib/core.ts'
+import { files, localShell } from './lib/open.ts'
 import { tabs } from './lib/tabs.ts'
+import { listThings, type Thing, ThingIcon } from './lib/things.tsx'
 import { t } from './panel/lib/i18n.ts'
 import { clsx, Dialog, Input, store } from './panel/ui/core.tsx'
 import { typing } from './panes/term.tsx'
 import { insertSnippet } from './views/rest.tsx'
 
-export const palette = store(false)
+/** Open, and where what is chosen goes */
+export const palette = store<'tab' | 'beside' | null>(null)
 interface Hit {
   key: string
   name: string
@@ -20,9 +22,9 @@ interface Hit {
 }
 export function Palette() {
   const open = palette.use()
-  return open ? <Inner /> : null
+  return open ? <Inner where={open === 'beside'} /> : null
 }
-function Inner() {
+function Inner({ where }: { where: boolean }) {
   const s = saved.use()
   const o = overviews.use()
   const [q, setQ] = useState('')
@@ -43,49 +45,31 @@ function Inner() {
           run: () => insertSnippet(x, true),
           files: () => insertSnippet(x, false),
         })
-    for (const h of [...s.hosts].filter((h) => !h.link).sort((a, b) => b.used - a.used))
+    const used = (x: Thing) => (x.kind === 'host' ? x.host.used : 0)
+    const kinds = { host: 'SSH', server: t('Server'), site: t('Website'), vm: t('Virtual machine') }
+    for (const x of listThings(s, o).sort((a, b) => used(b) - used(a)))
       out.push({
-        key: h.id,
-        name: hostName(h),
-        sub: `${h.user}@${h.address}`,
-        icon: <Server />,
-        run: () => shell(h),
-        files: () => files({ kind: 'host', id: h.id }),
+        key: x.key,
+        name: x.name,
+        sub: x.kind === 'host' ? x.sub : `${x.panel.name} · ${kinds[x.kind]}`,
+        icon: <ThingIcon x={x} />,
+        run: () => x.ways[0].run(where),
+        files: () => x.ways[1].run(where),
       })
-    for (const p of s.panels) {
-      for (const v of o[p.id]?.data?.vms ?? [])
-        out.push({
-          key: v.id,
-          name: v.name,
-          sub: `${p.name} · ${t('Virtual machine')}`,
-          icon: <Cpu />,
-          run: () => vmShell(p.id, v),
-          files: () => vmFiles(p.id, v),
-        })
-      for (const x of o[p.id]?.data?.servers ?? [])
-        out.push({
-          key: x.id,
-          name: x.name,
-          sub: `${p.name} · ${x.kind === 'site' ? t('Website') : t('Server')}`,
-          icon: x.kind === 'site' ? <Globe /> : <Boxes />,
-          run: () => serverConsole(p.id, x),
-          files: () => files({ kind: 'server', panel: p.id, id: x.id }, '/'),
-        })
-    }
     out.push(
       {
         key: 'local',
         name: t('Local terminal'),
         sub: t('This computer'),
         icon: <SquareTerminal />,
-        run: localShell,
+        run: () => localShell(where),
       },
       {
         key: 'files',
         name: t('Files'),
         sub: t('This computer'),
         icon: <Folder />,
-        run: () => files({ kind: 'local' }),
+        run: () => files({ kind: 'local' }, '', where),
       },
     )
     return out
@@ -98,12 +82,17 @@ function Inner() {
   useEffect(() => list.current?.children[at]?.scrollIntoView({ block: 'nearest' }), [at])
   const go = (h: Hit | undefined, second = false) => {
     if (!h) return
-    palette.set(false)
+    palette.set(null)
     // After the dialog gave the focus back
     setTimeout(() => (second && h.files ? h.files() : h.run()), 30)
   }
   return (
-    <Dialog open bare onClose={() => palette.set(false)} title={t('Open something')}>
+    <Dialog
+      open
+      bare
+      onClose={() => palette.set(null)}
+      title={where ? t('Open beside') : t('Open something')}
+    >
       <Input
         autoFocus
         aria-label={t('Search')}

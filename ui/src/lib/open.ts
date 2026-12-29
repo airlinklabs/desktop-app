@@ -2,16 +2,17 @@ import { t } from '../panel/lib/i18n.ts'
 import { toast, toastError } from '../panel/ui/core.tsx'
 import { hostName, load, placeName } from './core.ts'
 import { call, codeOf, type Host, type Panel, type Place, type Server, type Vm } from './ipc.ts'
-import { open, openOnce } from './tabs.ts'
+import { type Beside, open, openOnce } from './tabs.ts'
 
-/** The usual ways into something, the same from every page and from the search. */
-export const shell = (h: Host, run?: string) =>
-  open({ type: 'term', target: { kind: 'host', id: h.id }, ...(run ? { run } : {}) }, hostName(h))
-export const localShell = () => open({ type: 'term', target: { kind: 'local' } }, t('This computer'))
-export const files = (place: Place, path = '', beside = false) =>
-  open({ type: 'files', place, path }, placeName(place), beside)
-export const serverConsole = (p: string, s: Server) =>
-  openOnce({ type: 'console', panel: p, id: s.id }, s.name)
+/** The usual ways into something, the same from every page, from the search and when it is dragged somewhere. */
+export const shell = (h: Host, where: Beside = false, run?: string) =>
+  open({ type: 'term', target: { kind: 'host', id: h.id }, ...(run ? { run } : {}) }, hostName(h), where)
+export const localShell = (where: Beside = false) =>
+  open({ type: 'term', target: { kind: 'local' } }, t('This computer'), where)
+export const files = (place: Place, path = '', where: Beside = false) =>
+  open({ type: 'files', place, path }, placeName(place), where)
+export const serverConsole = (p: string, s: Pick<Server, 'id' | 'name'>, where: Beside = false) =>
+  openOnce({ type: 'console', panel: p, id: s.id }, s.name, where)
 export const serial = (p: string, v: Vm) =>
   open({ type: 'term', target: { kind: 'serial', panel: p, vm: v.id } }, v.name)
 
@@ -37,12 +38,12 @@ export async function machine(panel: string, vm: string): Promise<string | null>
     return null
   }
 }
-export async function vmShell(panel: string, v: Vm) {
+export async function vmShell(panel: string, v: Vm, where: Beside = false) {
   const id = await machine(panel, v.id)
-  if (id) open({ type: 'term', target: { kind: 'host', id } }, v.name)
+  if (id) open({ type: 'term', target: { kind: 'host', id } }, v.name, where)
 }
-export async function vmFiles(panel: string, v: Vm) {
+export async function vmFiles(panel: string, v: Vm, where: Beside = false) {
   const id = await machine(panel, v.id)
-  if (id) files({ kind: 'host', id })
+  if (id) files({ kind: 'host', id }, '', where)
 }
 export const inPanel = (p: Panel, path: string) => call('open_url', { url: p.url + path }).catch(toastError)

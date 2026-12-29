@@ -39,6 +39,8 @@ pub struct App {
     sftp: Mutex<HashMap<String, SftpSlot>>,
     panels: Mutex<HashMap<String, Arc<Client>>>,
     linking: Mutex<Option<CancellationToken>>,
+    /// Links of the panel that the interface did not take yet
+    links: Mutex<Vec<crate::links::AppLink>>,
 }
 
 #[derive(Deserialize)]
@@ -145,6 +147,7 @@ impl App {
             sftp: Mutex::default(),
             panels: Mutex::default(),
             linking: Mutex::default(),
+            links: Mutex::default(),
             cache,
             vault,
             asker,
@@ -406,17 +409,81 @@ impl App {
             () = stop.cancelled() => return Err(err("cancelled")),
             p = l.wait() => p?,
         };
-        let id = p.id.clone();
-        self.vault.change(|d| {
+        self.keep(p).await
+    }
+    async fn keep(&self, p: crate::vault::Panel) -> Result<String> {
+        // Its old key is not needed any more. A panel that no longer knows it only refuses.
+        let old =
+            self.vault.read(|d| d.panels.iter().find(|x| x.url == p.url && x.user == p.user).cloned())?;
+        let id = self.vault.change(|d| {
             // The same panel again: hosts of its machines stay connected to it.
             match d.panels.iter_mut().find(|x| x.url == p.url && x.user == p.user) {
-                Some(x) => *x = crate::vault::Panel { id: x.id.clone(), ..p },
-                None => d.panels.push(p),
+                Some(x) => {
+                    *x = crate::vault::Panel { id: x.id.clone(), ..p };
+                    Ok(x.id.clone())
+                }
+                None => {
+                    let id = p.id.clone();
+                    d.panels.push(p);
+                    Ok(id)
+                }
             }
-            Ok(())
         })?;
         lock(&self.panels).clear();
+        if let Some(o) = old
+            && let Some(k) = o.key_id.clone()
+            && let Ok(c) = Client::new(o)
+        {
+            tokio::spawn(async move { c.api("DELETE", &format!("/account/api-keys/{k}"), None).await });
+        }
         Ok(id)
+    }
+    /// Connects a panel with a ticket that the person made there. Fails like [`App::link`] without a certificate.
+    pub async fn claim(&self, host: &str, ticket: &str, pin: Option<String>) -> Result<String> {
+        self.vault.read(|_| ())?;
+        let url = panel::address(host)?;
+        let mut r = panel::claim(&url, ticket, pin.clone(), &device()).await;
+        // A panel at home may have no certificate at all. The ticket did not leave this computer yet.
+        if r.as_ref().is_err_and(|e| e.is("panel_unreachable") || e.is("panel_certificate"))
+            && let Ok(plain) = panel::address(&format!("http://{host}"))
+            && panel::speaks(&plain).await
+        {
+            r = panel::claim(&plain, ticket, pin, &device()).await;
+        }
+        match r {
+            Err(mut e) if e.is("panel_certificate") => {
+                e.params = json!({ "fingerprint": panel::certificate(&url).await? });
+                Err(e)
+            }
+            r => self.keep(r?).await,
+        }
+    }
+    /// What a link of a panel is about. The ticket works once.
+    pub async fn ticket(&self, panel: &str, ticket: &str) -> Result<Value> {
+        // The version only tells old programs that there is a newer one. This app needs no key, it has its own.
+        let body = json!({ "ticket": ticket, "version": 1_000_000, "keyless": true });
+        let mut v = self.panel(panel)?.api("POST", "/desktop/open", Some(&body)).await?;
+        if let Some(o) = v.as_object_mut() {
+            o.remove("key");
+        }
+        Ok(v)
+    }
+    /// The picture of a game server as an address of data, if it has one.
+    pub async fn picture(&self, panel: &str, server: &str) -> Result<Option<String>> {
+        let b = self.panel(panel)?.bytes(&format!("/servers/{server}/minecraft/icon"), 300_000).await?;
+        use base64::Engine;
+        Ok(b.starts_with(b"\x89PNG").then(|| {
+            format!("data:image/png;base64,{}", base64::engine::general_purpose::STANDARD.encode(&b))
+        }))
+    }
+
+    pub fn arrived(&self, link: &str) {
+        let Some(l) = crate::links::parse(link) else { return };
+        lock(&self.links).push(l);
+        (self.asker.emit)(Event::Link);
+    }
+    pub fn take_links(&self) -> Vec<crate::links::AppLink> {
+        std::mem::take(&mut *lock(&self.links))
     }
     pub fn unlink(&self) {
         if let Some(s) = lock(&self.linking).take() {
@@ -585,9 +652,10 @@ impl App {
                 .unwrap_or_else(|| err("io"))),
         }
     }
-    /// Copies a file here for a program of this computer and sends every saved change back.
-    pub async fn edit(self: &Arc<Self>, place: Place, path: String) -> Result<String> {
-        if !harmless(base(&path)) {
+    /// Copies a file here for a program of this computer and sends every saved change back. An editor may show
+    /// anything, but the program that the system chooses only gets files that cannot run.
+    pub async fn edit(self: &Arc<Self>, place: Place, path: String, editor: bool) -> Result<String> {
+        if !editor && !harmless(base(&path)) {
             return Err(err("not_opened"));
         }
         if place == Place::Local {

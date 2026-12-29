@@ -1,10 +1,11 @@
 # How Airlink Desktop is built
 
-| Part    | What it does                                                                                          |
-| ------- | ----------------------------------------------------------------------------------------------------- |
-| `core/` | Everything that matters: vault, SSH, files, transfers, forwards, panels. No window, tested on its own |
-| `app/`  | The window (Tauri). Makes the core callable and asks the system for files, clipboard and dragging     |
-| `ui/`   | The interface in React. `ui/src/panel` holds parts, colors and texts that come from the Airlink panel |
+| Part    | What it does                                                                                                   |
+| ------- | -------------------------------------------------------------------------------------------------------------- |
+| `core/` | Everything that matters: vault, SSH, files, transfers, forwards, panels. No window, tested on its own          |
+| `drop/` | Links that are dragged over from a browser. The only crate with `unsafe` code, for the drop targets of Windows |
+| `app/`  | The window (Tauri). Makes the core callable and asks the system for files, clipboard and dragging              |
+| `ui/`   | The interface in React. `ui/src/panel` holds parts, colors and texts that come from the Airlink panel          |
 
 The interface only calls the commands in `app/src/main.rs` and hears the event `core`. Output of terminals goes through a channel; the interface confirms what it has drawn, so a fast program cannot fill the memory.
 
@@ -25,3 +26,9 @@ The interface only calls the commands in `app/src/main.rs` and hears the event `
 | Output of a server attacks the window      | Strict content policy without foreign scripts. Links open only after a click and only as http or https                                       |
 | The window is taken over                   | It can call only the commands of the app. Private keys and passwords never go to the interface                                               |
 | A program opens a downloaded file          | Files that could run something are never opened by the app                                                                                   |
+
+**Panes.** A tab is a tree of panes with dividers (`ui/src/lib/tabs.ts`), and all steps on it are pure functions. `lib/dock.ts` carries something over the window and decides on which side it goes. Files have their own dragging in `lib/drag.ts`, because they are copied and not opened. `lib/things.tsx` lists all hosts, servers, websites and machines with their icons and ways to open them, for every place that shows them.
+
+**Links from the browser.** The web views report files that are dragged in, but not links. `drop/` closes this gap on each system. A link is only compared with the panels that are connected; files in it are then copied with the key of the app, never downloaded from the address. The window cannot navigate anywhere, so a dropped link never replaces the app.
+
+**Links of the panel.** The app opens `airlink://` addresses and so replaces the separate helper for Windows. Any page can open such an address, so `core/src/links.rs` accepts only the exact forms, tickets go only to the panel that is named, a new panel is only connected after a yes, and a file is handed to a text editor (`core/src/editor.rs`), never run.

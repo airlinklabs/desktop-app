@@ -1,9 +1,12 @@
 import { startDrag } from '@crabnebula/tauri-plugin-drag'
+import { listen } from '@tauri-apps/api/event'
 import { getCurrentWebview } from '@tauri-apps/api/webview'
 import { type PointerEvent as ReactPointer, useCallback, useRef } from 'react'
 import icon from '../assets/file.png?inline'
 import { t } from '../panel/lib/i18n.ts'
 import { errorText, store, toast, toastError } from '../panel/ui/core.tsx'
+import type { Load } from './dock.ts'
+import * as dock from './dock.ts'
 import { call, codeOf, type Place } from './ipc.ts'
 import { base, parent, samePlace } from './path.ts'
 
@@ -188,17 +191,65 @@ export function begin(e: ReactPointer, cargo: () => Cargo) {
   addEventListener('keydown', key, true)
 }
 
-/** Files from other programs, the browser among them. */
-export function receive() {
-  void getCurrentWebview().onDragDropEvent(async ({ payload: p }) => {
-    if (p.type === 'leave') return clear()
-    const [x, y] = [p.position.x / devicePixelRatio, p.position.y / devicePixelRatio]
-    if (p.type !== 'drop') return void hover(x, y, null)
+/** Files from other programs, and links of the panel from the browser. */
+interface Arrival {
+  type: 'enter' | 'over' | 'drop' | 'leave'
+  paths?: string[]
+  link?: string | null
+  position?: { x: number; y: number }
+}
+type Held = { cargo: Cargo } | { load: Load } | null
+export function receive(open: (link: string) => Promise<Held>) {
+  let held: Promise<Held> = Promise.resolve(null)
+  let now: Held = null
+  const take = async (p: Arrival): Promise<Held> => {
+    const paths = p.paths ?? []
+    // macOS tells nothing about links, so the pasteboard has to be asked.
+    const link = p.link ?? (paths.length ? null : await call<string | null>('dragged'))
+    if (link) return open(link)
+    if (!paths.length) return null
+    return {
+      cargo: { place: { kind: 'local' }, paths: await call<string[]>('slashes', { paths }) },
+    }
+  }
+  const on = async (p: Arrival) => {
+    if (p.type === 'leave') {
+      now = null
+      held = Promise.resolve(null)
+      dock.clear()
+      return clear()
+    }
+    const [x, y] = [p.position!.x / devicePixelRatio, p.position!.y / devicePixelRatio]
+    if (p.type === 'enter') {
+      now = null
+      held = take(p).catch(() => null)
+      const mine = held
+      const got = await mine
+      if (held === mine) now = got
+      return
+    }
+    if (p.type === 'over') {
+      if (now && 'load' in now) dock.hover(now.load, x, y)
+      else if (now) hover(x, y, now.cargo)
+      return
+    }
+    const got = await held
+    now = null
+    held = Promise.resolve(null)
+    dock.clear()
     clear()
-    if (!p.paths.length) return
-    const paths = await call<string[]>('slashes', { paths: p.paths })
-    drop(x, y, { place: { kind: 'local' }, paths }, () => false)
+    if (!got) return
+    if ('load' in got) dock.release(got.load, x, y)
+    else drop(x, y, got.cargo, () => false)
+  }
+  // Some browsers offer a link also like a file. `dragged` tells about it as well, so here it is left out.
+  let link = false
+  void getCurrentWebview().onDragDropEvent(({ payload }) => {
+    if (payload.type === 'enter') link = payload.paths.some((x) => /^https?:/.test(x))
+    if (!link) void on(payload as Arrival)
   })
+  // See `drop/src/lib.rs`
+  void listen<Arrival>('dragged', (e) => void on(e.payload))
 }
 
 // ── Copy and paste ──────────────────────────────────────────────────────

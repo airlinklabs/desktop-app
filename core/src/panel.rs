@@ -246,6 +246,20 @@ impl Client {
         }
         Err(err("rate_limited"))
     }
+    pub async fn bytes(&self, path: &str, max: usize) -> Result<Vec<u8>> {
+        let url = format!("{}/api/v1{path}", self.panel.url);
+        let r =
+            self.http.get(url).bearer_auth(&self.panel.token).timeout(Duration::from_secs(15)).send().await?;
+        let mut r = check(r).await?;
+        let mut all = vec![];
+        while let Some(b) = r.chunk().await? {
+            all.extend_from_slice(&b);
+            if all.len() > max {
+                return Err(err("panel_error"));
+            }
+        }
+        Ok(all)
+    }
     /// Straight to the node if it can be reached, which is faster and spares the panel.
     async fn way(&self, server: &str) -> Result<Way> {
         if let Some(w) = crate::util::lock(&self.ways).get(server)
@@ -555,21 +569,36 @@ impl Linking {
             if r["state"] != "ready" {
                 continue;
             }
-            let text = |k: &str| r[k].as_str().map(str::to_owned);
-            // With its authority known, the panel may renew its certificate. Without, the accepted one counts.
-            let ca = text("ca").filter(|c| !c.is_empty() && verifier(Some(c)).is_ok());
-            return Ok(Panel {
-                id: id(),
-                name: text("panel").unwrap_or_default(),
-                url: self.base.clone(),
-                user: text("user").unwrap_or_default(),
-                token: text("key").ok_or_else(|| err("panel_error"))?,
-                key_id: text("keyId"),
-                pin: if ca.is_some() { None } else { self.pin.clone() },
-                ca,
-            });
+            return granted(&r, &self.base, self.pin.clone());
         }
     }
+}
+fn granted(r: &Value, base: &str, pin: Option<String>) -> Result<Panel> {
+    let text = |k: &str| r[k].as_str().map(str::to_owned);
+    // With its authority known, the panel may renew its certificate. Without, the accepted one counts.
+    let ca = text("ca").filter(|c| !c.is_empty() && verifier(Some(c)).is_ok());
+    Ok(Panel {
+        id: id(),
+        name: text("panel").unwrap_or_default(),
+        url: base.into(),
+        user: text("user").unwrap_or_default(),
+        token: text("key").ok_or_else(|| err("panel_error"))?,
+        key_id: text("keyId"),
+        pin: if ca.is_some() { None } else { pin },
+        ca,
+    })
+}
+/// Gets a key for a ticket that the person made in the panel.
+pub async fn claim(base: &str, ticket: &str, pin: Option<String>, device: &str) -> Result<Panel> {
+    let c = Client::new(Panel { url: base.into(), pin: pin.clone(), ..Default::default() })?;
+    let body = json!({ "ticket": ticket, "device": device });
+    granted(&c.api("POST", "/desktop/connect/claim", Some(&body)).await?, base, pin)
+}
+/// Whether a panel answers there, asked without telling it anything.
+pub async fn speaks(base: &str) -> bool {
+    let Ok(c) = Client::new(Panel { url: base.into(), ..Default::default() }) else { return false };
+    let r = c.http.get(format!("{base}/health/live")).timeout(Duration::from_secs(4)).send().await;
+    r.is_ok_and(|r| r.status().is_success())
 }
 /// The path of a file of a server, without a slash in front, as the node expects it.
 pub fn inner(path: &str) -> &str {

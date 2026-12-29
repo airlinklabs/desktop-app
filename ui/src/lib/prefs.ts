@@ -9,6 +9,8 @@ export interface Local {
   hidden: boolean
   view: 'list' | 'grid'
   places: boolean
+  /** Path of the editor for files. Empty is the first one that is installed. */
+  editor: string
 }
 const KEY = 'airlink.desktop'
 const defaults: Local = {
@@ -19,6 +21,7 @@ const defaults: Local = {
   hidden: false,
   view: 'list',
   places: true,
+  editor: '',
 }
 const read = (): Local => {
   try {

@@ -7,9 +7,9 @@ SSH, files, port forwarding and the consoles of [Airlink](https://github.com/pik
 - **SSH** with keys, passwords, the agent of the system, jump hosts and an import of `~/.ssh/config`
 - **Files like on the PC:** select, drag, copy, rename, search, archives and rights, on this computer, over SSH and on Airlink servers
 - **Drag files** between all of them, for example from a virtual machine onto a Minecraft server, and out of and into other programs
-- **Up to four panes in a tab**, any mix of terminals, consoles, files and editors
+- **Arrange by dragging:** drag a host, server, folder, tab or pane to any side of another pane. Up to eight per tab, any mix of terminals, consoles, files and editors
 - **Port forwarding** to here, to the server, or as a SOCKS5 proxy
-- **Airlink:** connect a panel once in the browser. Then the consoles, files and power of servers and websites work without signing in again. Virtual machines are found by themselves and sign in with your key or password
+- **Airlink:** connect a panel once in the browser. Then the consoles, files and power of servers and websites work without signing in again. Everything stands on one page with your SSH hosts. Drag a server or files from the panel in the browser into the window, and let the panel open files in the editor of your computer. Virtual machines are found by themselves and sign in with your key or password
 - **Encrypted:** hosts, passwords and keys lie in a vault. Its key is kept by the system, or by a master password
 - English and German, light and dark
 

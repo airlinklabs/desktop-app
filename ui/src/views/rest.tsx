@@ -1,6 +1,6 @@
 import { open as pick } from '@tauri-apps/plugin-dialog'
 import { KeyRound, Play, Plus, Trash2 } from 'lucide-react'
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { change, forwards, hostName, lock, saved, system } from '../lib/core.ts'
 import { call, codeOf, type Forward, failure, type Snippet } from '../lib/ipc.ts'
 import { shell } from '../lib/open.ts'
@@ -431,7 +431,7 @@ export function Snippets() {
                     <Play className="size-4" />
                   </button>
                 }
-                items={hosts.map((h) => ({ label: hostName(h), onClick: () => shell(h, s.command) }))}
+                items={hosts.map((h) => ({ label: hostName(h), onClick: () => shell(h, false, s.command) }))}
               />
               <Menu
                 items={[
@@ -517,6 +517,33 @@ export function Known() {
 }
 
 // ── Settings ────────────────────────────────────────────────────────────
+/** Files that the panel opens on this computer, and those from “Open in an editor”, go to this program. */
+function EditorField() {
+  const { editor } = useLocal()
+  const [all, setAll] = useState<{ name: string; path: string }[]>([])
+  useEffect(() => void call<typeof all>('editors').then(setAll, () => {}), [])
+  const own = editor && !all.some((x) => x.path === editor)
+  const options = [
+    { value: '', label: all[0] ? t('Automatic ({name})', { name: all[0].name }) : t('Automatic') },
+    ...all.map((x) => ({ value: x.path, label: x.name })),
+    ...(own ? [{ value: editor, label: base(editor.replaceAll('\\', '/')) }] : []),
+    { value: 'other', label: t('Another program') },
+  ]
+  return (
+    <Field label={t('Editor on this computer')} hint={t('Files that you open from the panel appear there.')}>
+      <Select
+        value={editor}
+        onChange={async (e) => {
+          const v = e.target.value
+          if (v !== 'other') return setLocal({ editor: v })
+          const path = await pick({ title: t('Choose a program') })
+          if (typeof path === 'string') setLocal({ editor: path })
+        }}
+        options={options}
+      />
+    </Field>
+  )
+}
 export function Settings() {
   const p = usePrefs()
   const l = useLocal()
@@ -564,6 +591,9 @@ export function Settings() {
               />
             </Field>
           </div>
+        </Panel>
+        <Panel title={t('Files')}>
+          <EditorField />
         </Panel>
         <Panel title={t('Terminal')}>
           <div className="grid gap-4">

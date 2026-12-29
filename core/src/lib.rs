@@ -1,10 +1,12 @@
 pub mod app;
 pub mod ask;
 pub mod config;
+pub mod editor;
 pub mod error;
 pub mod files;
 pub mod forward;
 pub mod keys;
+pub mod links;
 pub mod panel;
 pub mod ssh;
 pub mod term;

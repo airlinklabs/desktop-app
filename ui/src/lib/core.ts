@@ -36,6 +36,8 @@ export const transfers = store<Transfer[]>([])
 export const forwards = store<Record<string, ForwardState>>({})
 export const overviews = store<Record<string, { data?: Overview; error?: unknown; busy: boolean }>>({})
 export const tray = store(false)
+/** The panel opened a link. */
+export const linked = new EventTarget()
 /** Folders that changed. File views of them read again. */
 export const touched = new EventTarget()
 export const touch = (place: Place) =>
@@ -136,7 +138,8 @@ export function listen() {
           },
         )
       else toast(t('{name} was saved', { name: e.data.name }))
-    } else if (e.type === 'changed') void load().catch(() => {})
+    } else if (e.type === 'link') linked.dispatchEvent(new Event('link'))
+    else if (e.type === 'changed') void load().catch(() => {})
   })
 }
 export function answer(q: Question, a: { values: string[]; remember: boolean } | null) {

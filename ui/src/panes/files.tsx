@@ -16,7 +16,6 @@ import {
   Folder,
   LayoutGrid,
   List,
-  PanelLeft,
   Plus,
   RotateCw,
   Search,
@@ -25,6 +24,7 @@ import { memo, type ReactNode, useCallback, useEffect, useMemo, useRef, useState
 import { placeName, touch, touched } from '../lib/core.ts'
 import { begin, type Cargo, clipboard, paste, useDrop } from '../lib/drag.ts'
 import { call, codeOf, type Entry, type Place } from '../lib/ipc.ts'
+import { editHere } from '../lib/links.ts'
 import {
   badName,
   base,
@@ -39,7 +39,7 @@ import {
   sorted,
 } from '../lib/path.ts'
 import { setLocal, useLocal } from '../lib/prefs.ts'
-import { openOnce, open as openPane, type Pane, patchPane } from '../lib/tabs.ts'
+import { leading, openOnce, open as openPane, type Pane, patchPane } from '../lib/tabs.ts'
 import { canExtract, kindOf } from '../panel/lib/files.ts'
 import { bytes, dateTime } from '../panel/lib/format.ts'
 import { t } from '../panel/lib/i18n.ts'
@@ -61,7 +61,6 @@ import {
   toast,
   toastError,
 } from '../panel/ui/core.tsx'
-import { Places } from './places.tsx'
 
 const ROW = 32
 const CELL = { w: 116, h: 108 }
@@ -106,10 +105,6 @@ export function FilesPane({ pane, active, visible }: { pane: Pane; active: boole
     forward: [],
   })
   const [width, setWidth] = useState(900)
-  const [narrow, setNarrow] = useState(false)
-  // In a narrow pane the places are folded away, until somebody wants them there.
-  const [wanted, setWanted] = useState(false)
-  const places = narrow ? wanted : prefs.places
   const [band, setBand] = useState<{ x: number; y: number; w: number; h: number } | null>(null)
   const cut = clipboard.use()
   const wish = useRef<string[] | null>(null)
@@ -155,7 +150,9 @@ export function FilesPane({ pane, active, visible }: { pane: Pane; active: boole
     setCursor('')
     scroll.current?.scrollTo(0, 0)
     void read()
-    patchPane(pane.id, { title: isRoot(path) || !path ? placeName(place) : base(path) })
+    patchPane(pane.id, {
+      title: isRoot(path) || !path ? placeName(place) : `${placeName(place)} · ${base(path)}`,
+    })
   }, [where])
   useEffect(() => {
     const again = (e: Event) => (e as CustomEvent).detail === placeKey(place) && void read(true)
@@ -170,12 +167,7 @@ export function FilesPane({ pane, active, visible }: { pane: Pane; active: boole
   useEffect(() => {
     const see = new ResizeObserver(([e]) => setWidth(e!.contentRect.width))
     see.observe(scroll.current!)
-    const all = new ResizeObserver(([e]) => setNarrow(e!.contentRect.width < 680))
-    all.observe(root.current!)
-    return () => {
-      see.disconnect()
-      all.disconnect()
-    }
+    return () => see.disconnect()
   }, [])
   useEffect(() => {
     if (visible && active && !root.current?.contains(document.activeElement)) scroll.current?.focus()
@@ -189,6 +181,11 @@ export function FilesPane({ pane, active, visible }: { pane: Pane; active: boole
     }
     patchPane(pane.id, { content: { type: 'files', place: at, path: p } })
   }
+  // The places at the left of the window lead the active file manager.
+  useEffect(() => {
+    leading.set(pane.id, (p, x) => goTo(x, p))
+    return () => void leading.delete(pane.id)
+  })
   const walk = (from: 'back' | 'forward') => {
     const x = past.current[from].pop()
     if (!x) return
@@ -493,6 +490,11 @@ export function FilesPane({ pane, active, visible }: { pane: Pane; active: boole
     ? [
         one && { label: t('Open'), onClick: () => void openEntry(one) },
         one && !one.dir && { label: t('Edit here'), onClick: () => void openEntry(one, 'editor') },
+        one &&
+          !one.dir && {
+            label: t('Open in an editor'),
+            onClick: () => void editHere(place, join(path, one.name)).catch(toastError),
+          },
         one && !one.dir && { label: t('Open with a program'), onClick: () => void openEntry(one, 'program') },
         one?.dir && {
           label: t('Open beside'),
@@ -562,15 +564,8 @@ export function FilesPane({ pane, active, visible }: { pane: Pane; active: boole
   )
   return (
     <div ref={root} className="flex h-full min-h-0 bg-panel" onKeyDown={keys}>
-      {places && <Places place={place} path={path} go={(p, x) => goTo(x, p)} />}
       <div className="flex min-w-0 flex-1 flex-col">
         <div className="flex min-h-11 flex-none items-center gap-0.5 border-b px-1.5">
-          <IconButton
-            size="sm"
-            label={t('Places')}
-            icon={<PanelLeft className="size-4" />}
-            onClick={() => (narrow ? setWanted(!wanted) : setLocal({ places: !prefs.places }))}
-          />
           <IconButton
             size="sm"
             label={t('Back')}

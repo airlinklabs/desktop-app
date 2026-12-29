@@ -6,9 +6,10 @@ use airlink_desktop_core::app::{App, HostInput, Text, harmless, system_store};
 use airlink_desktop_core::ask::{Answer, Event};
 use airlink_desktop_core::error::{Result, err, fail};
 use airlink_desktop_core::files::{Entry, Files, Place, local::Local};
+use airlink_desktop_core::links::AppLink;
 use airlink_desktop_core::term::{In, Out, Sink};
 use airlink_desktop_core::vault::{Forward, Snippet, Status};
-use airlink_desktop_core::{forward, transfer};
+use airlink_desktop_core::{editor, forward, transfer};
 use serde::Deserialize;
 use serde_json::{Value, json};
 use std::path::Path;
@@ -16,6 +17,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use tauri::ipc::{Channel, InvokeResponseBody};
 use tauri::{AppHandle, Emitter, Manager, State, WebviewWindow, WindowEvent};
+use tauri_plugin_deep_link::DeepLinkExt;
 use tauri_plugin_opener::OpenerExt;
 
 type Core<'a> = State<'a, Arc<App>>;
@@ -157,6 +159,28 @@ async fn overview(app: Core<'_>, panel: String) -> Result<Value> {
 #[tauri::command]
 async fn vm_host(app: Core<'_>, panel: String, vm: String) -> Result<String> {
     app.vm_host(&panel, &vm).await
+}
+/// Links that came from the browser and wait.
+#[tauri::command]
+fn links_take(app: Core<'_>) -> Vec<AppLink> {
+    app.take_links()
+}
+#[tauri::command]
+async fn link_claim(app: Core<'_>, host: String, ticket: String, pin: Option<String>) -> Result<String> {
+    app.claim(&host, &ticket, pin).await
+}
+#[tauri::command]
+async fn link_open(app: Core<'_>, panel: String, ticket: String) -> Result<Value> {
+    app.ticket(&panel, &ticket).await
+}
+#[tauri::command]
+async fn picture(app: Core<'_>, panel: String, id: String) -> Result<Option<String>> {
+    app.picture(&panel, self::id(&id)?).await
+}
+/// The link that is being dragged over the window, on systems that only tell its place.
+#[tauri::command]
+fn dragged() -> Option<String> {
+    airlink_desktop_drop::dragged()
 }
 /// Opens a port of the node that leads to SSH of a machine behind its address.
 #[tauri::command]
@@ -344,9 +368,21 @@ async fn stage(app: Core<'_>, place: Place, paths: Vec<String>) -> Result<Vec<St
 /// Opens a file with the program of this computer. Changes go back to where it came from.
 #[tauri::command]
 async fn open_file(app: Core<'_>, handle: AppHandle, place: Place, path: String) -> Result<()> {
-    let here = app.edit(place, path).await?;
-    let here = if cfg!(windows) { here.replace('/', "\\") } else { here };
+    let here = native(app.edit(place, path, false).await?);
     handle.opener().open_path(here, None::<&str>).map_err(|e| fail("io", e))
+}
+fn native(path: String) -> String {
+    if cfg!(windows) { path.replace('/', "\\") } else { path }
+}
+/// Opens a text file in an editor of this computer. Changes go back to where it came from.
+#[tauri::command]
+async fn edit_file(app: Core<'_>, place: Place, path: String, editor: Option<String>) -> Result<()> {
+    let here = native(app.edit(place, path, true).await?);
+    editor::show(&here, editor.as_deref())
+}
+#[tauri::command]
+async fn editors() -> Vec<editor::Editor> {
+    editor::installed()
 }
 /// Shows a local file or folder in the file manager of the system.
 #[tauri::command]
@@ -386,6 +422,14 @@ fn stay(asked: State<'_, Asked>) {
     asked.0.store(false, Ordering::Relaxed);
 }
 #[tauri::command]
+fn front(handle: AppHandle) {
+    if let Some(w) = handle.get_webview_window("main") {
+        let _ = w.unminimize();
+        let _ = w.show();
+        let _ = w.set_focus();
+    }
+}
+#[tauri::command]
 async fn quit(app: Core<'_>, handle: AppHandle) -> Result<()> {
     handle.state::<Leaving>().0.store(true, Ordering::Relaxed);
     app.disconnect().await;
@@ -393,14 +437,53 @@ async fn quit(app: Core<'_>, handle: AppHandle) -> Result<()> {
     Ok(())
 }
 
+/// Links from other programs, and on Windows also files, because the web views do not report both.
+#[cfg(any(windows, target_os = "linux"))]
+fn drops(w: &WebviewWindow) {
+    use airlink_desktop_drop::Event;
+    let to = w.clone();
+    let tell = move |e| {
+        // GTK counts in pixels of the page, Windows in those of the screen.
+        let scale = if cfg!(windows) { 1.0 } else { to.scale_factor().unwrap_or(1.0) };
+        let at = |x: i32, y: i32| json!({ "x": f64::from(x) * scale, "y": f64::from(y) * scale });
+        let v = match e {
+            Event::Enter { paths, link, x, y } => {
+                json!({ "type": "enter", "paths": paths, "link": link, "position": at(x, y) })
+            }
+            Event::Over { x, y } => json!({ "type": "over", "position": at(x, y) }),
+            Event::Drop { x, y } => json!({ "type": "drop", "position": at(x, y) }),
+            Event::Leave => json!({ "type": "leave" }),
+        };
+        let _ = to.emit_to("main", "dragged", v);
+    };
+    #[cfg(windows)]
+    if let Ok(h) = w.hwnd() {
+        airlink_desktop_drop::listen(h.0 as isize, tell);
+    }
+    #[cfg(target_os = "linux")]
+    let _ = w.with_webview(move |v| airlink_desktop_drop::listen(&v.inner(), tell));
+}
+/// The window only ever shows the app itself. Without this, a link that is dropped on it would load that page.
+fn stays<R: tauri::Runtime>() -> tauri::plugin::TauriPlugin<R> {
+    tauri::plugin::Builder::new("stays")
+        .on_navigation(|_, u| {
+            let own = matches!(
+                (u.scheme(), u.host_str()),
+                ("tauri", _) | ("http" | "https", Some("tauri.localhost"))
+            );
+            own || (cfg!(dev) && u.host_str() == Some("localhost") && u.port() == Some(5174))
+        })
+        .build()
+}
+
 fn main() {
     let r = tauri::Builder::default()
-        // First, so a second start only brings the window to the front
-        .plugin(tauri_plugin_single_instance::init(|a, _, _| {
-            if let Some(w) = a.get_webview_window("main") {
-                let _ = w.unminimize();
-                let _ = w.show();
-                let _ = w.set_focus();
+        // First, so a second start only brings the window to the front. A link that it was started with goes to
+        // `on_open_url` below.
+        .plugin(tauri_plugin_single_instance::init(|a, args, _| {
+            // A file of a link opens in an editor, and this window would only cover it.
+            if !args.iter().any(|x| x.starts_with("airlink:")) {
+                front(a.clone());
             }
         }))
         .plugin(
@@ -411,6 +494,8 @@ fn main() {
                 )
                 .build(),
         )
+        .plugin(stays())
+        .plugin(tauri_plugin_deep_link::init())
         .plugin(tauri_plugin_clipboard_manager::init())
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_drag::init())
@@ -433,6 +518,27 @@ fn main() {
             ));
             a.manage(Leaving::default());
             a.manage(Asked::default());
+            // The installer does this too. Here it is for the case that another program took the links over.
+            #[cfg(any(windows, target_os = "linux"))]
+            if !cfg!(debug_assertions)
+                && let Err(e) = a.deep_link().register_all()
+            {
+                eprintln!("Links of the panel do not open here: {e}");
+            }
+            let handle = a.handle().clone();
+            let take = move |urls: Vec<tauri::Url>| {
+                for u in urls {
+                    handle.state::<Arc<App>>().arrived(u.as_str());
+                }
+            };
+            if let Ok(Some(urls)) = a.deep_link().get_current() {
+                take(urls);
+            }
+            a.deep_link().on_open_url(move |e| take(e.urls()));
+            #[cfg(any(windows, target_os = "linux"))]
+            if let Some(w) = a.get_webview_window("main") {
+                drops(&w);
+            }
             Ok(())
         })
         .on_window_event(|w, e| {
@@ -475,6 +581,13 @@ fn main() {
             vm_host,
             vm_open_ssh,
             power,
+            links_take,
+            link_claim,
+            link_open,
+            picture,
+            dragged,
+            edit_file,
+            editors,
             term_open,
             term_send,
             term_size,
@@ -506,6 +619,7 @@ fn main() {
             open_url,
             read_picked,
             stay,
+            front,
             quit
         ])
         .build(tauri::generate_context!());

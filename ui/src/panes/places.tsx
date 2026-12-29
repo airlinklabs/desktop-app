@@ -1,10 +1,12 @@
-import { Boxes, Cpu, Download, FileText, Globe, HardDrive, House, Image, Monitor, Server } from 'lucide-react'
+import { Download, FileText, Folder, HardDrive, House, Image, Monitor, SquareTerminal } from 'lucide-react'
 import { type ReactNode, useEffect, useState } from 'react'
-import { hostName, overviews, saved } from '../lib/core.ts'
+import { saved } from '../lib/core.ts'
+import { carry, type Load } from '../lib/dock.ts'
 import { useDrop } from '../lib/drag.ts'
 import { call, type Entry, type Place } from '../lib/ipc.ts'
-import { machine } from '../lib/open.ts'
+import { files, localShell, machine } from '../lib/open.ts'
 import { join, samePlace } from '../lib/path.ts'
+import { type Kind, loadOf, type Thing, ThingIcon, useThings } from '../lib/things.tsx'
 import { t } from '../panel/lib/i18n.ts'
 import { clsx } from '../panel/ui/core.tsx'
 
@@ -22,19 +24,22 @@ async function local() {
   known = { home, drives, folders: usual.filter((n) => inside.some((e) => e.dir && e.name === n)) }
   return known
 }
-/** Everything files can come from and go to, on the left like in the file manager of the computer. */
+/**
+ * Everything that can be opened, at the left of the window. A click shows it in the active file manager, or opens it.
+ * Every row can be dragged to any side of a pane, and takes files.
+ */
 export function Places({
   place,
   path,
   go,
 }: {
-  place: Place
+  place: Place | null
   path: string
-  go: (p: Place, path: string) => void
+  go: ((p: Place, path: string) => void) | null
 }) {
   const [here, setHere] = useState(known)
   const s = saved.use()
-  const all = overviews.use()
+  const all = useThings()
   useEffect(() => void local().then(setHere, () => {}), [])
   const pc: Place = { kind: 'local' }
   const icons: Record<string, ReactNode> = {
@@ -49,63 +54,73 @@ export function Places({
     Downloads: t('Downloads'),
     Pictures: t('Pictures'),
   }
-  const row = (p: Place, dir: string, name: string, icon: ReactNode, exact = false) => (
+  const row = (p: Place, dir: string, name: string, icon: ReactNode) => (
     <Row
-      key={`${dir}${name}${p.kind === 'local' ? '' : p.id}`}
+      key={`${dir}${name}`}
       to={{ place: p, dir }}
       name={name}
       icon={icon}
-      on={samePlace(p, place) && (!exact || path === dir)}
-      go={() => go(p, dir)}
+      on={!!place && samePlace(p, place) && path === dir}
+      load={() => ({
+        title: name,
+        ways: [{ label: t('Files'), icon: <Folder />, run: (w) => files(p, dir, w) }],
+      })}
+      go={() => (go ? go(p, dir) : void files(p, dir))}
     />
   )
-  const own = s.hosts.filter((h) => !h.link)
+  const list = (kind: Kind, panel?: string) =>
+    all.filter((x) => x.kind === kind && (x.kind === 'host' || x.panel.id === panel))
+  const things = (l: Thing[]) =>
+    l.map((x) => (
+      <Row
+        key={x.key}
+        name={x.name}
+        icon={<ThingIcon x={x} />}
+        on={!!x.place && !!place && samePlace(x.place, place)}
+        {...(x.place ? { to: { place: x.place, dir: x.kind === 'host' || x.kind === 'vm' ? '' : '/' } } : {})}
+        load={() => loadOf(x)}
+        go={async () => {
+          if (!go) return void x.ways[0].run(false)
+          if (x.place) return go(x.place, x.kind === 'host' || x.kind === 'vm' ? '' : '/')
+          const id = x.kind === 'vm' ? await machine(x.panel.id, x.key) : null
+          if (id) go({ kind: 'host', id }, '')
+        }}
+      />
+    ))
+  const own = list('host')
   return (
-    <nav aria-label={t('Places')} className="w-48 flex-none overflow-y-auto border-e bg-side p-2">
-      <Title>{t('This computer')}</Title>
-      {here && (
-        <>
-          {row(pc, here.home, t('Home folder'), <House />, true)}
-          {here.folders.map((f) => row(pc, join(here.home, f), names[f]!, icons[f], true))}
-          {here.drives.map((d) => row(pc, d, d === '/' ? t('Computer') : d, <HardDrive />, true))}
-        </>
-      )}
-      {own.length > 0 && <Title>{t('Hosts')}</Title>}
-      {own.map((h) => row({ kind: 'host', id: h.id }, '', hostName(h), <Server />))}
+    <nav aria-label={t('Places')} className="w-52 flex-none overflow-y-auto border-e bg-side p-2">
+      {own.length > 0 && <Title>{t('SSH hosts')}</Title>}
+      {things(own)}
       {s.panels.map((p) => {
-        const o = all[p.id]?.data
-        if (!o || o.servers.length + o.vms.length === 0) return null
+        const mine = (['server', 'site', 'vm'] as const).flatMap((k) => list(k, p.id))
         return (
-          <div key={p.id}>
-            <Title>{p.name || 'Airlink'}</Title>
-            {o.servers.map((x) =>
-              row(
-                { kind: 'server', panel: p.id, id: x.id },
-                '/',
-                x.name,
-                x.kind === 'site' ? <Globe /> : <Boxes />,
-              ),
-            )}
-            {o.vms.map((v) => {
-              const h = s.hosts.find((x) => x.link?.vm === v.id && x.link.panel === p.id)
-              return h ? (
-                row({ kind: 'host', id: h.id }, '', v.name, <Cpu />)
-              ) : (
-                <Row
-                  key={v.id}
-                  name={v.name}
-                  icon={<Cpu />}
-                  on={false}
-                  go={async () => {
-                    const id = await machine(p.id, v.id)
-                    if (id) go({ kind: 'host', id }, '')
-                  }}
-                />
-              )
-            })}
-          </div>
+          mine.length > 0 && (
+            <div key={p.id}>
+              <Title>{p.name || 'Airlink'}</Title>
+              {things(mine)}
+            </div>
+          )
         )
       })}
+      <Title>{t('This computer')}</Title>
+      <Row
+        name={t('Local terminal')}
+        icon={<SquareTerminal />}
+        on={false}
+        load={() => ({
+          title: t('This computer'),
+          ways: [{ label: t('Terminal'), icon: <SquareTerminal />, run: localShell }],
+        })}
+        go={() => void localShell()}
+      />
+      {here && (
+        <>
+          {row(pc, here.home, t('Home folder'), <House />)}
+          {here.folders.map((f) => row(pc, join(here.home, f), names[f]!, icons[f]))}
+          {here.drives.map((d) => row(pc, d, d === '/' ? t('Computer') : d, <HardDrive />))}
+        </>
+      )}
     </nav>
   )
 }
@@ -118,22 +133,25 @@ function Row({
   on,
   go,
   to,
+  load,
 }: {
   name: string
   icon: ReactNode
   on: boolean
-  go: () => void
+  go: () => unknown
   to?: { place: Place; dir: string }
+  load: () => Load
 }) {
   // Without a known folder there is nothing to copy into yet, but resting on it opens it.
-  const ref = useDrop({ into: () => (to?.dir ? to : null), rest: go })
+  const ref = useDrop({ into: () => (to?.dir ? to : null), rest: () => void go() })
   return (
     <button
       ref={ref}
       type="button"
       title={name}
       aria-current={on || undefined}
-      onClick={go}
+      onClick={() => void go()}
+      onPointerDown={(e) => carry(e, load)}
       className={clsx(
         'flex min-h-8 w-full items-center gap-2.5 rounded-md px-2 text-start text-sm [&>svg]:size-4 [&>svg]:flex-none',
         on ? 'bg-raise text-ink' : 'text-dim hover:bg-raise/60 hover:text-ink',

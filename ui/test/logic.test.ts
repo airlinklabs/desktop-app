@@ -1,8 +1,10 @@
 import { expect, test } from 'vitest'
+import { sideOf } from '../src/lib/dock.ts'
 import { fits } from '../src/lib/drag.ts'
 import type { Entry } from '../src/lib/ipc.ts'
+import { readLink } from '../src/lib/links.ts'
 import { badName, base, crumbs, join, parent, quoted, rights, sorted } from '../src/lib/path.ts'
-import { type Pane, rects, steps, type Tabs } from '../src/lib/tabs.ts'
+import { layout, leaves, MAX, type Pane, steps, type Tabs } from '../src/lib/tabs.ts'
 import { parseTarget } from '../src/views/hosts.tsx'
 
 const pane = (id: string): Pane => ({
@@ -11,36 +13,54 @@ const pane = (id: string): Pane => ({
   content: { type: 'files', place: { kind: 'local' }, path: '/' },
 })
 const empty: Tabs = { current: null, tabs: [], panes: {} }
-const shape = (s: Tabs) => s.tabs.map((t) => `${t.id}:${t.panes.join('')}`).join(' ')
+const shape = (s: Tabs) => s.tabs.map((t) => `${t.id}:${leaves(t.root).join('')}`).join(' ')
+const whole = (s: Tabs) => {
+  const { panes } = layout(s.tabs[0]!.root)
+  return Object.values(panes).reduce((a, r) => a + r.width * r.height, 0)
+}
 
-test('panes open beside, move between tabs and close', () => {
+test('panes stand on any side of each other, move and close', () => {
   let s = steps.open(empty, pane('a'), 't1')
-  s = steps.split(s, pane('b'), 't1')
-  s = steps.open(s, pane('c'), 't2')
-  expect(shape(s)).toBe('t1:ab t2:c')
-  s = steps.move(s, 'a', 't2', '')
-  expect([shape(s), s.current]).toEqual(['t1:b t2:ca', 't2'])
-  // The last pane takes its tab along.
-  s = steps.move(s, 'b', 't2', '')
-  expect(shape(s)).toBe('t2:cba'.replace('cba', s.tabs[0]!.panes.join('')))
-  expect(s.tabs[0]!.panes.toSorted()).toEqual(['a', 'b', 'c'])
-  s = steps.move(s, 'a', null, 't3')
-  expect(s.tabs.map((t) => t.id)).toEqual(['t2', 't3'])
-  s = steps.close(s, 'a')
-  expect([s.current, Object.keys(s.panes).toSorted()]).toEqual(['t2', ['b', 'c']])
-  s = steps.close(steps.close(s, 'b'), 'c')
-  expect(s).toEqual(empty)
+  s = steps.split(s, pane('b'), 'a')
+  s = steps.split(s, pane('c'), 'a', 'left')
+  expect(shape(s)).toBe('t1:cab')
+  s = steps.split(s, pane('d'), 'b', 'top')
+  expect(layout(s.tabs[0]!.root).panes).toMatchObject({
+    c: { left: 0, width: 25, height: 100 },
+    a: { left: 25, width: 25 },
+    d: { left: 50, top: 0, height: 50 },
+    b: { left: 50, top: 50, height: 50 },
+  })
+  expect(whole(s)).toBe(10_000)
+  s = steps.dock(s, { pane: 'c' }, 'b', 'right')
+  expect(shape(s)).toBe('t1:adbc')
+  expect(steps.dock(s, { pane: 'c' }, 'c', 'right')).toBe(s)
+  s = steps.swap(s, 'a', 'c')
+  expect(shape(s)).toBe('t1:cdba')
+  s = steps.alone(s, 'd', 't2')
+  expect([shape(s), s.current]).toEqual(['t1:cba t2:d', 't2'])
+  expect(steps.alone(s, 'd', 't3')).toBe(s)
+  s = steps.dock(s, { tab: 't1' }, 'd', 'bottom')
+  expect([shape(s), s.current]).toEqual(['t2:dcba', 't2'])
+  // The last pane of a tab takes the tab along.
+  s = steps.open(s, pane('e'), 't3')
+  s = steps.dock(s, { pane: 'e' }, 'a', 'left')
+  expect(shape(s)).toBe('t2:dcbea')
+  for (const p of ['e', 'd', 'a', 'b']) s = steps.close(s, p)
+  expect([shape(s), s.tabs[0]!.active, whole(s)]).toEqual(['t2:c', 'c', 10_000])
+  expect(steps.close(s, 'c')).toEqual(empty)
 })
-test('a tab holds four panes and fills the window with them', () => {
+test('a tab has a limit and dividers move', () => {
   let s = steps.open(empty, pane('0'), 't')
-  for (const n of ['1', '2', '3', '4']) s = steps.split(s, pane(n), 't')
-  expect(s.tabs[0]!.panes).toHaveLength(4)
-  for (let n = 1; n <= 4; n++) {
-    const area = rects({ ...s.tabs[0]!, panes: s.tabs[0]!.panes.slice(0, n), x: 30, y: 70 })
-    expect(area.reduce((a, r) => a + r.width * r.height, 0)).toBe(10_000)
-  }
+  for (let i = 1; i <= MAX; i++) s = steps.split(s, pane(String(i)), s.tabs[0]!.active)
+  expect(leaves(s.tabs[0]!.root)).toHaveLength(MAX)
+  expect(s.panes[MAX]).toBeUndefined()
+  const bar = layout(s.tabs[0]!.root).bars[0]!
+  s = steps.size(s, bar.id, 30)
+  expect(layout(s.tabs[0]!.root).panes[0]!.width).toBe(30)
+  expect(whole(s)).toBeCloseTo(10_000)
   s = steps.open(s, pane('x'), 't2')
-  expect(steps.merge(s, 't2', 't')).toBe(s)
+  expect(steps.dock(s, { tab: 't2' }, '0', 'left')).toBe(s)
   expect(steps.order(s, 't2', 't').tabs.map((t) => t.id)).toEqual(['t2', 't'])
 })
 test('paths of all systems', () => {
@@ -82,4 +102,32 @@ test('addresses as people type them', () => {
   expect(parseTarget('me@host:2200')).toEqual({ user: 'me', address: 'host', port: 2200 })
   expect(parseTarget('me@[::1]:2200')).toEqual({ user: 'me', address: '::1', port: 2200 })
   expect(parseTarget('a@b:99999')).toBeNull()
+})
+test('the nearest edge decides', () => {
+  const r = { left: 100, top: 0, width: 400, height: 200 }
+  expect(sideOf(r, 120, 100)).toEqual({ side: 'left', middle: false })
+  expect(sideOf(r, 480, 90).side).toBe('right')
+  expect(sideOf(r, 300, 20).side).toBe('top')
+  expect(sideOf(r, 310, 190).side).toBe('bottom')
+  expect(sideOf(r, 300, 100).middle).toBe(true)
+})
+test('links of the panel', () => {
+  const o = 'https://panel.example.com:8443'
+  const take = (x: unknown) => Buffer.from(JSON.stringify(x)).toString('base64url')
+  const of = (path: string) => readLink(o + path)?.target
+  expect(readLink(`${o}/servers/ab12`)).toEqual({ origin: o, target: { kind: 'server', id: 'ab12' } })
+  expect(of('/window/ab12/console')).toEqual({ kind: 'server', id: 'ab12' })
+  expect(of('/vms/01-a')).toEqual({ kind: 'vm', id: '01-a' })
+  expect(of('/')).toEqual({ kind: 'panel' })
+  expect(of('/servers/new')).toEqual({ kind: 'panel' })
+  expect(of(`/servers/ab12/files?path=a&take=${take(['a', 'ä & b+.txt', 'c'])}`)).toEqual({
+    kind: 'files',
+    id: 'ab12',
+    root: 'a',
+    names: ['ä & b+.txt', 'c'],
+  })
+  for (const bad of [['a', '../x'], ['a', '..'], ['..', 'x'], ['a'], ['a', 1], 'a'])
+    expect(of(`/servers/ab12/files?take=${take(bad)}`)).toBeUndefined()
+  expect(readLink('https://example.com/news/1')).toBeNull()
+  expect(readLink('javascript:alert(1)')).toBeNull()
 })

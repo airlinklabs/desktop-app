@@ -20,6 +20,8 @@ pub enum Event {
         name: String,
         error: Option<crate::error::Error>,
     },
+    /// A link of a panel waits in [`crate::app::App::take_links`].
+    Link,
     /// Saved data changed without a request of the interface.
     Changed,
 }

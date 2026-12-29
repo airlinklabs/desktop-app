@@ -30,6 +30,7 @@ export const codes: Record<string, string> = {
   local_shell: msg('The shell of this computer could not be started.'),
   name_not_possible: msg('A name in there is not possible on this system.'),
   name_unknown: msg('There is no server with this name.'),
+  no_editor: msg('No text editor was found on this computer.'),
   no_key_store: msg('The key store of your system does not answer.'),
   no_master_password: msg('There is no master password.'),
   no_sftp: msg('This server offers no file access (SFTP).'),

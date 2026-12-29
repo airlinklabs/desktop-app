@@ -124,7 +124,7 @@ export interface Server {
   name: string
   status: string
   node: { name: string; online: boolean }
-  image: { name: string }
+  image: { name: string; features?: string[] }
   address: { host: string; port: number } | null
 }
 export interface Vm {
@@ -138,6 +138,12 @@ export interface Vm {
   image: string | null
   os: string
   suspended: boolean
+}
+/** A link that a panel opened, see `core/src/links.rs`. */
+export interface AppLink {
+  host: string
+  ticket: string
+  connect: boolean
 }
 export interface Overview {
   servers: Server[]
@@ -177,6 +183,7 @@ interface Events {
   transfer: Transfer
   forward: ForwardState
   edited: { name: string; error: Failure | null }
+  link: null
   changed: null
 }
 export type CoreEvent = { [K in keyof Events]: { type: K; data: Events[K] } }[keyof Events]

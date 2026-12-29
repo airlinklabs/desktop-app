@@ -6,7 +6,7 @@ import {
   Folder,
   Settings as Gear,
   KeyRound,
-  LayoutGrid,
+  PanelLeft,
   Plus,
   Server,
   ShieldCheck,
@@ -15,63 +15,67 @@ import {
   X,
 } from 'lucide-react'
 import { type ReactNode, useEffect, useRef, useState } from 'react'
-import { placeName, saved, transfers, tray } from './lib/core.ts'
+import { linked, placeName, transfers, tray } from './lib/core.ts'
+import { carried, carry, choice, type Hit, preview, setPartner } from './lib/dock.ts'
 import { ghost, useDrop } from './lib/drag.ts'
-import { call, onClosing } from './lib/ipc.ts'
+import { call, onClosing, type Place } from './lib/ipc.ts'
+import { follow } from './lib/links.ts'
 import { files } from './lib/open.ts'
+import { goPage, type Page, page } from './lib/page.ts'
+import { setLocal, useLocal } from './lib/prefs.ts'
 import {
+  alone,
   type Content,
   close,
   closeTab,
+  dockAt,
   focus,
+  layout,
+  leading,
+  leaves,
   MAX,
-  merge,
-  move,
   open,
   type Pane,
-  patchTab,
-  rects,
   reorder,
+  resize,
   show,
   step,
   type Tab,
   tabs,
 } from './lib/tabs.ts'
+import { thing } from './lib/things.tsx'
 import { Palette, palette } from './palette.tsx'
 import { t } from './panel/lib/i18n.ts'
-import { ContextMenu, clsx, confirm, IconButton, Logo, Menu, type MenuItem, store } from './panel/ui/core.tsx'
+import { ContextMenu, clsx, confirm, IconButton, Logo, Menu, type MenuItem } from './panel/ui/core.tsx'
 import { ConsolePane } from './panes/console.tsx'
 import { EditorPane } from './panes/editor.tsx'
 import { FilesPane } from './panes/files.tsx'
+import { Places } from './panes/places.tsx'
 import { TermPane } from './panes/term.tsx'
 import { running, Tray } from './tray.tsx'
-import { Airlink } from './views/airlink.tsx'
+import { Connect } from './views/connect.tsx'
 import { Hosts } from './views/hosts.tsx'
 import { Forwards, Keys, Known, Settings, Snippets } from './views/rest.tsx'
 
-export type Page = 'hosts' | 'airlink' | 'forwards' | 'keys' | 'snippets' | 'known' | 'settings'
-export const page = store<Page>('hosts')
-export const goPage = (p: Page) => {
-  page.set(p)
-  show(null)
-}
 const icons: Record<Content['type'], ReactNode> = {
   term: <SquareTerminal />,
   console: <SquareCode />,
   files: <Folder />,
   editor: <FileText />,
 }
+/** The files that belong to what a pane shows. */
+const placeOf = (c: Content): Place | null =>
+  c.type === 'files' || c.type === 'editor'
+    ? c.place
+    : c.type === 'console'
+      ? { kind: 'server', panel: c.panel, id: c.id }
+      : c.target.kind === 'host' || c.target.kind === 'local'
+        ? c.target
+        : null
 /** What makes sense next to a pane. */
 function beside(p: Pane): (MenuItem | false)[] {
   const c = p.content
-  const place =
-    c.type === 'files' || c.type === 'editor'
-      ? c.place
-      : c.type === 'console'
-        ? ({ kind: 'server', panel: c.panel, id: c.id } as const)
-        : c.target.kind === 'host' || c.target.kind === 'local'
-          ? c.target
-          : null
+  const place = placeOf(c)
   return [
     c.type === 'term' && {
       label: t('Another terminal'),
@@ -101,8 +105,15 @@ function beside(p: Pane): (MenuItem | false)[] {
       icon: <Folder />,
       onClick: () => void files({ kind: 'local' }, '', true),
     },
+    {
+      label: t('Something else'),
+      icon: <Plus />,
+      onClick: () => void palette.set('beside'),
+    },
   ]
 }
+// Dropping one thing on another opens both.
+setPartner(thing)
 
 export function Shell() {
   const s = tabs.use()
@@ -110,6 +121,14 @@ export function Shell() {
   const jobs = transfers.use().filter((v) => !v.quiet && running(v))
   const strip = useRef<HTMLDivElement>(null)
   const tab = s.tabs.find((x) => x.id === s.current)
+  const { places } = useLocal()
+  const front = tab ? s.panes[tab.active]! : null
+  useEffect(() => {
+    const go = () => void follow().catch(() => {})
+    go()
+    linked.addEventListener('link', go)
+    return () => linked.removeEventListener('link', go)
+  }, [])
   useEffect(() => {
     const keys = (e: KeyboardEvent) => {
       const mac = navigator.platform.startsWith('Mac')
@@ -120,9 +139,9 @@ export function Shell() {
       const soft = main && (mac || e.shiftKey || !inTerm)
       const does =
         soft && (k === 'k' || (k === 'p' && e.shiftKey))
-          ? () => palette.set(true)
+          ? () => palette.set('tab')
           : soft && k === 't'
-            ? () => palette.set(true)
+            ? () => palette.set('tab')
             : soft && k === 'w'
               ? () => {
                   const c = tabs.get()
@@ -170,8 +189,16 @@ export function Shell() {
   const done = jobs.reduce((n, v) => n + v.bytesDone, 0)
   return (
     <div className="flex h-full flex-col bg-bg">
-      <header className="flex h-11 flex-none items-center gap-1 border-b bg-side px-2">
+      <header data-strip className="flex h-11 flex-none items-center gap-1 border-b bg-side px-2">
         <Head on={!tab} />
+        {tab && (
+          <IconButton
+            size="sm"
+            label={places ? t('Hide places') : t('Show places')}
+            icon={<PanelLeft className="size-4" />}
+            onClick={() => setLocal({ places: !places })}
+          />
+        )}
         <div
           ref={strip}
           role="tablist"
@@ -185,10 +212,10 @@ export function Shell() {
           size="sm"
           label={t('Open something')}
           icon={<Plus className="size-4" />}
-          onClick={() => palette.set(true)}
+          onClick={() => palette.set('tab')}
         />
         <span className="flex-1" />
-        {tab && tab.panes.length < MAX && (
+        {tab && leaves(tab.root).length < MAX && (
           <Menu
             trigger={
               <button
@@ -219,10 +246,6 @@ export function Shell() {
           <Nav now={now} />
           <div className="min-w-0 flex-1 overflow-y-auto">
             <div className="mx-auto max-w-6xl px-7 py-6">
-              {/* Stays alive, so it is current when somebody comes back */}
-              <div hidden={now !== 'airlink'}>
-                <Airlink visible={now === 'airlink' && !tab} />
-              </div>
               {now === 'hosts' && <Hosts />}
               {now === 'forwards' && <Forwards />}
               {now === 'keys' && <Keys />}
@@ -232,11 +255,23 @@ export function Shell() {
             </div>
           </div>
         </div>
-        <Panes />
+        <div className={clsx('absolute inset-0 flex', !tab && 'hidden')}>
+          {places && front && (
+            <Places
+              place={placeOf(front.content)}
+              path={front.content.type === 'files' ? front.content.path : ''}
+              go={front.content.type === 'files' ? (p, x) => leading.get(front.id)?.(p, x) : null}
+            />
+          )}
+          <Panes />
+        </div>
       </main>
       <Tray />
       <Palette />
+      <Connect />
       <Ghost />
+      <Carried />
+      <Chooser />
     </div>
   )
 }
@@ -259,7 +294,6 @@ function Head({ on }: { on: boolean }) {
   )
 }
 function Nav({ now }: { now: Page }) {
-  const { panels } = saved.use()
   const row = (p: Page | 'files', label: string, icon: ReactNode) => (
     <button
       type="button"
@@ -280,7 +314,6 @@ function Nav({ now }: { now: Page }) {
       className="flex w-(--sidebar) flex-none flex-col gap-0.5 overflow-y-auto border-e bg-side p-3"
     >
       {row('hosts', t('Hosts'), <Server />)}
-      {row('airlink', panels.length === 1 ? panels[0]!.name || 'Airlink' : 'Airlink', <LayoutGrid />)}
       {row('files', t('Files'), <Folder />)}
       {row('forwards', t('Port forwarding'), <ArrowLeftRight />)}
       <span className="my-2 h-px bg-line" />
@@ -318,49 +351,38 @@ function TabButton({
     if (e.button !== 0) return
     const before = tabs.get().current
     focus(tab.active)
-    const [sx, sy] = [e.clientX, e.clientY]
-    let moved = false
-    const go = (m: PointerEvent) => {
-      if (!moved && Math.hypot(m.clientX - sx, m.clientY - sy) < 6) return
-      moved = true
-      document.body.classList.add('dragging')
-      const down = m.clientY > 70 && !!before && before !== tab.id
-      ghost.set({ x: m.clientX, y: m.clientY, text: p.title, copy: false })
-      if (down) show(before)
-      else {
+    carry(
+      e,
+      () => ({ title: p.title, tab: tab.id }),
+      (x, y) => {
+        const bar = strip.current?.getBoundingClientRect()
+        if (!bar || y > bar.bottom + 12) {
+          if (before && before !== tab.id && tabs.get().current === tab.id) show(before)
+          return false
+        }
         show(tab.id)
-        const all = [...(strip.current?.querySelectorAll<HTMLElement>('[data-tab]') ?? [])]
-        const next = all.find((x) => {
-          const b = x.getBoundingClientRect()
-          return x.dataset.tab !== tab.id && m.clientX < b.left + b.width / 2
+        const all = [...strip.current!.querySelectorAll<HTMLElement>('[data-tab]')]
+        const next = all.find((el) => {
+          const b = el.getBoundingClientRect()
+          return el.dataset.tab !== tab.id && x < b.left + b.width / 2
         })
         reorder(tab.id, next?.dataset.tab ?? null)
-      }
-    }
-    const end = (m: PointerEvent) => {
-      removeEventListener('pointermove', go)
-      removeEventListener('pointerup', end)
-      removeEventListener('pointercancel', end)
-      document.body.classList.remove('dragging')
-      ghost.set(null)
-      if (moved && m.type === 'pointerup' && m.clientY > 70 && before && before !== tab.id)
-        merge(tab.id, before)
-    }
-    addEventListener('pointermove', go)
-    addEventListener('pointerup', end)
-    addEventListener('pointercancel', end)
+        return true
+      },
+    )
   }
+  const size = leaves(tab.root).length
   const others = tabs.get().tabs.filter((x) => x !== tab)
   return (
     <ContextMenu
       items={[
         { label: t('Duplicate'), onClick: () => void open(p.content, p.title) },
         ...others
-          .filter((x) => x.panes.length + tab.panes.length <= MAX)
+          .filter((x) => leaves(x.root).length + size <= MAX)
           .slice(0, 8)
           .map((x) => ({
             label: t('Put next to {name}', { name: panes[x.active]!.title }),
-            onClick: () => merge(tab.id, x.id),
+            onClick: () => dockAt({ tab: tab.id }, x.active, 'right'),
           })),
         '-',
         {
@@ -392,7 +414,7 @@ function TabButton({
       >
         {icons[p.content.type]}
         <span className="min-w-0 flex-1 truncate">{p.title}</span>
-        {tab.panes.length > 1 && <span className="text-xs text-dim">{tab.panes.length}</span>}
+        {size > 1 && <span className="text-xs text-dim">{size}</span>}
         <button
           type="button"
           aria-label={t('Close {name}', { name: p.title })}
@@ -412,13 +434,18 @@ function Panes() {
   const [sizing, setSizing] = useState(false)
   const box = useRef<HTMLDivElement>(null)
   const tab = s.tabs.find((x) => x.id === s.current)
-  const pull = (axis: 'x' | 'y') => (e: React.PointerEvent) => {
+  const { bars } = tab ? layout(tab.root) : { bars: [] }
+  const pull = (bar: (typeof bars)[number]) => (e: React.PointerEvent) => {
     e.preventDefault()
     const b = box.current!.getBoundingClientRect()
     setSizing(true)
     const go = (m: PointerEvent) => {
-      const v = axis === 'x' ? ((m.clientX - b.left) / b.width) * 100 : ((m.clientY - b.top) / b.height) * 100
-      patchTab(tab!.id, { [axis]: Math.max(15, Math.min(85, v)) })
+      const { area } = bar
+      const v =
+        bar.axis === 'x'
+          ? ((((m.clientX - b.left) / b.width) * 100 - area.left) / area.width) * 100
+          : ((((m.clientY - b.top) / b.height) * 100 - area.top) / area.height) * 100
+      resize(bar.id, Math.max(12, Math.min(88, v)))
     }
     const end = () => {
       setSizing(false)
@@ -433,14 +460,15 @@ function Panes() {
   // In a fixed order, so nothing is mounted again when tabs change places.
   const all = Object.values(s.panes)
   return (
-    <div ref={box} className={clsx('absolute inset-0 overflow-hidden', !tab && 'hidden')}>
+    <div ref={box} className="relative min-w-0 flex-1 overflow-hidden">
       {all.map((p) => {
-        const home = s.tabs.find((x) => x.panes.includes(p.id))
+        const home = s.tabs.find((x) => leaves(x.root).includes(p.id))
         if (!home) return null
-        const r = rects(home)[home.panes.indexOf(p.id)]!
+        const r = layout(home.root).panes[p.id]!
         const visible = home === tab
         const active = visible && home.active === p.id
-        const split = home.panes.length > 1
+        const count = leaves(home.root).length
+        const split = count > 1
         const props = { pane: p, visible, active }
         return (
           <section
@@ -459,9 +487,13 @@ function Panes() {
             {split && (
               <header
                 className={clsx(
-                  'flex h-8 flex-none items-center gap-2 border-b bg-side ps-3 pe-1 text-sm [&>svg]:size-3.5',
+                  'flex h-8 flex-none cursor-grab items-center gap-2 border-b bg-side ps-3 pe-1 text-sm [&>svg]:size-3.5',
                   !active && 'text-dim',
                 )}
+                onPointerDown={(e) =>
+                  !(e.target as HTMLElement).closest('button') &&
+                  carry(e, () => ({ title: p.title, pane: p.id }))
+                }
               >
                 {icons[p.content.type]}
                 <span className="min-w-0 flex-1 truncate">{p.title}</span>
@@ -476,9 +508,9 @@ function Panes() {
                     </button>
                   }
                   items={[
-                    ...(home.panes.length < MAX ? beside(p) : []),
+                    ...(count < MAX ? beside(p) : []),
                     '-',
-                    { label: t('Into a tab of its own'), onClick: () => move(p.id, null) },
+                    { label: t('Into a tab of its own'), onClick: () => alone(p.id) },
                   ]}
                 />
                 <button
@@ -500,22 +532,140 @@ function Panes() {
           </section>
         )
       })}
-      {tab && tab.panes.length > 1 && (
+      {bars.map((b) => (
         <div
+          key={b.id}
           aria-hidden
-          className="absolute inset-y-0 z-10 w-2 -translate-x-1/2 cursor-col-resize hover:bg-info/30"
-          style={{ left: `${tab.x}%` }}
-          onPointerDown={pull('x')}
+          data-bar={b.axis}
+          className={clsx(
+            'absolute z-10 hover:bg-info/30',
+            b.axis === 'x'
+              ? 'w-2 -translate-x-1/2 cursor-col-resize'
+              : 'h-2 -translate-y-1/2 cursor-row-resize',
+          )}
+          style={
+            b.axis === 'x'
+              ? {
+                  left: `${b.area.left + (b.area.width * b.at) / 100}%`,
+                  top: `${b.area.top}%`,
+                  height: `${b.area.height}%`,
+                }
+              : {
+                  top: `${b.area.top + (b.area.height * b.at) / 100}%`,
+                  left: `${b.area.left}%`,
+                  width: `${b.area.width}%`,
+                }
+          }
+          onPointerDown={pull(b)}
         />
-      )}
-      {tab && tab.panes.length > 2 && (
-        <div
-          aria-hidden
-          className="absolute end-0 z-10 h-2 -translate-y-1/2 cursor-row-resize hover:bg-info/30"
-          style={{ top: `${tab.y}%`, left: tab.panes.length === 3 ? `${tab.x}%` : 0 }}
-          onPointerDown={pull('y')}
-        />
-      )}
+      ))}
+      <Preview />
+    </div>
+  )
+}
+/** Shows where a pane would go. */
+function Preview() {
+  const r = preview(carried.use()?.hit ?? null)
+  if (!r) return null
+  return (
+    <div
+      aria-hidden
+      data-preview
+      className="pointer-events-none absolute z-20 p-1 transition-all duration-100"
+      style={{ left: `${r.left}%`, top: `${r.top}%`, width: `${r.width}%`, height: `${r.height}%` }}
+    >
+      <div className="size-full rounded-lg border-2 border-info bg-info/15" />
+    </div>
+  )
+}
+const Tag = ({ x, y, icon, children }: { x: number; y: number; icon?: ReactNode; children: ReactNode }) => (
+  <div
+    aria-hidden
+    className="pointer-events-none fixed z-60 flex max-w-80 items-center gap-2 rounded-md border bg-raise px-3 py-1.5 text-sm shadow-float"
+    style={{ left: Math.min(x + 12, innerWidth - 200), top: Math.min(y + 10, innerHeight - 44) }}
+  >
+    {icon}
+    <span className="truncate">{children}</span>
+  </div>
+)
+/** What is carried, and what letting go would do. */
+function Carried() {
+  const c = carried.use()
+  if (!c) return null
+  const says = (h: Hit | null) => {
+    if (!h) return ''
+    if (h.at === 'side')
+      return {
+        left: t('Open on the left'),
+        right: t('Open on the right'),
+        top: t('Open above'),
+        bottom: t('Open below'),
+      }[h.side]
+    if (h.at === 'swap') return t('Swap')
+    if (h.at === 'strip') return t('In a new tab')
+    if (h.at === 'thing') return t('Open both side by side')
+    return ''
+  }
+  const text = says(c.hit)
+  return (
+    <Tag x={c.x} y={c.y}>
+      {c.title}
+      {text && <span className="ms-2 text-dim">{text}</span>}
+    </Tag>
+  )
+}
+/** Asks after a drop how it should open: as a terminal or console, or its files. */
+function Chooser() {
+  const c = choice.use()
+  const box = useRef<HTMLDivElement>(null)
+  useEffect(() => {
+    if (!c) return
+    box.current?.querySelector('button')?.focus()
+    const out = (e: Event) => !box.current?.contains(e.target as Node) && choice.set(null)
+    const key = (e: KeyboardEvent) => {
+      const all = [...(box.current?.querySelectorAll('button') ?? [])]
+      const at = all.indexOf(document.activeElement as HTMLButtonElement)
+      if (e.key === 'Escape') choice.set(null)
+      else if (e.key === 'ArrowDown' || e.key === 'ArrowUp')
+        all[(at + (e.key === 'ArrowDown' ? 1 : -1) + all.length) % all.length]?.focus()
+      else return
+      e.preventDefault()
+      e.stopPropagation()
+    }
+    addEventListener('pointerdown', out, true)
+    addEventListener('keydown', key, true)
+    return () => {
+      removeEventListener('pointerdown', out, true)
+      removeEventListener('keydown', key, true)
+    }
+  }, [c])
+  if (!c) return null
+  return (
+    <div
+      ref={box}
+      role="dialog"
+      aria-label={c.title}
+      className="layer fixed z-50 min-w-48 rounded-xl border bg-panel p-1.5 shadow-float"
+      style={{
+        left: Math.max(8, Math.min(c.x - 24, innerWidth - 220)),
+        top: Math.max(8, Math.min(c.y - 16, innerHeight - 52 - c.ways.length * 40)),
+      }}
+    >
+      <p className="truncate px-3 py-1.5 text-sm text-dim">{c.title}</p>
+      {c.ways.map((w) => (
+        <button
+          key={w.label}
+          type="button"
+          className="flex min-h-9 w-full items-center gap-3 rounded-lg px-3 text-start hover:bg-raise focus-visible:bg-raise [&>svg]:size-4"
+          onClick={() => {
+            choice.set(null)
+            void w.run()
+          }}
+        >
+          {w.icon}
+          {w.label}
+        </button>
+      ))}
     </div>
   )
 }
@@ -523,13 +673,8 @@ function Ghost() {
   const g = ghost.use()
   if (!g) return null
   return (
-    <div
-      aria-hidden
-      className="pointer-events-none fixed z-60 flex max-w-64 items-center gap-2 rounded-md border bg-raise px-3 py-1.5 text-sm shadow-float"
-      style={{ left: g.x + 12, top: g.y + 10 }}
-    >
-      {g.copy && <Plus className="size-3.5 flex-none text-ok" />}
-      <span className="truncate">{g.text}</span>
-    </div>
+    <Tag x={g.x} y={g.y} icon={g.copy && <Plus className="size-3.5 flex-none text-ok" />}>
+      {g.text}
+    </Tag>
   )
 }

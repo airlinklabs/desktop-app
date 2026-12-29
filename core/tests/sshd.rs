@@ -311,8 +311,10 @@ async fn files_and_transfers() {
     );
     // A program of this computer saves, and the change arrives.
     std::fs::write(p("note.txt"), "a").unwrap();
-    let copy = s.app.edit(there.clone(), p("note.txt")).await.unwrap();
-    assert!(s.app.edit(there, p("up/src/sub/it's $(x).sh")).await.unwrap_err().is("not_opened"));
+    let copy = s.app.edit(there.clone(), p("note.txt"), false).await.unwrap();
+    let script = p("up/src/sub/it's $(x).sh");
+    assert!(s.app.edit(there.clone(), script.clone(), true).await.is_ok());
+    assert!(s.app.edit(there, script, false).await.unwrap_err().is("not_opened"));
     std::fs::write(copy, "saved here").unwrap();
     for _ in 0..60 {
         tokio::time::sleep(Duration::from_millis(100)).await;

@@ -10,13 +10,15 @@ workspace = true
 tauri-build = { version = "2", features = [] }
 [dependencies]
 airlink-desktop-core = { path = "../core" }
+airlink-desktop-drop = { path = "../drop" }
 serde.workspace = true
 serde_json.workspace = true
 tokio.workspace = true
 tauri = { version = "2", features = [] }
 tauri-plugin-clipboard-manager = "2"
+tauri-plugin-deep-link = "2"
 tauri-plugin-dialog = "2"
 tauri-plugin-drag = "2"
 tauri-plugin-opener = "2"
-tauri-plugin-single-instance = "2"
+tauri-plugin-single-instance = { version = "2", features = ["deep-link"] }
 tauri-plugin-window-state = "2"

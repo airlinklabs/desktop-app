@@ -42,3 +42,7 @@ textarea,
   outline-offset: -2px;
   background-color: color-mix(in oklab, var(--info) 10%, transparent);
 }
+/* A place that is only there to be dropped on */
+[data-strip][data-over] {
+  outline-offset: -3px;
+}
