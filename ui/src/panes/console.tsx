@@ -1,0 +1,329 @@
+import {
+  ArrowDown,
+  ChevronDown,
+  ChevronUp,
+  Ellipsis,
+  Play,
+  RotateCw,
+  Search,
+  Send,
+  Square,
+} from 'lucide-react'
+import { useEffect, useRef, useState } from 'react'
+import { useDrop } from '../lib/drag.ts'
+import { call, failure, openTerminal } from '../lib/ipc.ts'
+import { isOn, stateOf } from '../lib/state.ts'
+import type { Pane } from '../lib/tabs.ts'
+import type { Line, Stats } from '../panel/lib/console.ts'
+import { bytes, percent } from '../panel/lib/format.ts'
+import { t } from '../panel/lib/i18n.ts'
+import {
+  Badge,
+  Button,
+  codeText,
+  copy,
+  errorText,
+  IconButton,
+  Input,
+  Menu,
+  toast,
+} from '../panel/ui/core.tsx'
+import TerminalView, { type TerminalHandle, type View } from '../panel/ui/terminal.tsx'
+import { typing } from './term.tsx'
+
+const LIMIT = 10_000
+const past = (id: string): string[] => {
+  try {
+    return JSON.parse(localStorage.getItem(`airlink.history.${id}`) ?? '[]')
+  } catch {
+    return []
+  }
+}
+/** The console of a server or website, the way the panel shows it. */
+export function ConsolePane({ pane, active, visible }: { pane: Pane; active: boolean; visible: boolean }) {
+  const { panel, id } = pane.content as Extract<Pane['content'], { type: 'console' }>
+  const handle = useRef<TerminalHandle | null>(null)
+  const buffer = useRef<Line[]>([])
+  const session = useRef<string | null>(null)
+  const input = useRef<HTMLInputElement>(null)
+  const [stats, setStats] = useState<Stats | null>(null)
+  const [state, setState] = useState('offline')
+  const [link, setLink] = useState('connecting')
+  const [error, setError] = useState<unknown>(null)
+  const [round, setRound] = useState(0)
+  const [view, setView] = useState<View>({ level: 'all', times: false, paused: false })
+  const [query, setQuery] = useState('')
+  const [end, setEnd] = useState(true)
+  const [text, setText] = useState('')
+  const history = useRef({ list: past(id), at: -1, draft: '' })
+
+  useEffect(() => {
+    let gone = false
+    setError(null)
+    const push = (l: Line[], fresh: boolean) => {
+      if (fresh) buffer.current = []
+      buffer.current.push(...l)
+      if (buffer.current.length > LIMIT * 1.2) buffer.current = buffer.current.slice(-LIMIT)
+      handle.current?.push(l, fresh)
+    }
+    const message = (m: any) => {
+      if (m.t === 'hello') {
+        setState(m.state)
+        setStats(m.stats)
+        push(m.lines, !!m.fresh)
+      } else if (m.t === 'lines') push(m.lines, false)
+      else if (m.t === 'partial') handle.current?.partial(m.text)
+      else if (m.t === 'state') setState(m.state)
+      else if (m.t === 'stats') {
+        setStats(m.stats)
+        setState(m.stats.state ?? 'offline')
+      } else if (m.t === 'error' && m.code !== 'node_offline') toast(codeText(m.code), { bad: true })
+    }
+    void openTerminal(
+      { kind: 'console', panel, id },
+      { cols: 80, rows: 24 },
+      {
+        note(n) {
+          if (gone) return
+          if (n.t === 'console') message(n.message)
+          else if (n.t === 'link') setLink(n.link)
+          else if (n.t === 'closed') {
+            session.current = null
+            setError(n.error ? failure(n.error) : new Error())
+          }
+        },
+      },
+    ).then(
+      (s) => {
+        if (gone) void call('term_close', { id: s })
+        else session.current = s
+      },
+      (e) => !gone && setError(e),
+    )
+    return () => {
+      gone = true
+      if (session.current) void call('term_close', { id: session.current })
+      session.current = null
+    }
+  }, [round])
+  useEffect(() => {
+    if (visible && active) input.current?.focus()
+  }, [visible, active])
+
+  const run = (command: string) => {
+    if (!session.current || !['direct', 'relay'].includes(link))
+      return void toast(t('The console is not connected.'), { bad: true })
+    void call('term_send', { id: session.current, data: command }).catch((e) =>
+      toast(errorText(e), { bad: true }),
+    )
+    const h = history.current
+    h.list = [command, ...h.list.filter((x) => x !== command)].slice(0, 100)
+    h.at = -1
+    localStorage.setItem(`airlink.history.${id}`, JSON.stringify(h.list))
+  }
+  useEffect(() => {
+    typing.set(pane.id, (x) => {
+      const lines = x.replace(/\r/g, '\n').split('\n').filter(Boolean)
+      if (/[\r\n]$/.test(x)) for (const l of lines) run(l)
+      else setText((v) => v + x)
+      input.current?.focus()
+    })
+    return () => void typing.delete(pane.id)
+  })
+  const drop = useDrop({ into: () => ({ place: { kind: 'server', panel, id }, dir: '/' }) })
+  const [tone, label] = stateOf(state)
+  return (
+    <div ref={drop} className="flex h-full min-h-0 flex-col bg-term">
+      <div className="flex min-h-10 flex-none items-center gap-3 border-b bg-panel px-3">
+        <Badge tone={tone}>{label}</Badge>
+        {isOn(state) && stats && (
+          <span className="truncate text-sm text-dim">
+            CPU {percent(stats.cpu, stats.cpu < 10 ? 1 : 0)} · {bytes(stats.memory)}
+            {stats.players != null &&
+              ` · ${t('{n, plural, one {# player} other {# players}}', { n: stats.players })}`}
+          </span>
+        )}
+        <span className="ms-auto flex items-center gap-1">
+          {(link === 'connecting' || link === 'offline') && !error && (
+            <span role="status" className="late truncate px-1 text-sm text-dim">
+              {link === 'connecting' ? t('Connecting') : t('Connection lost. Trying again.')}
+            </span>
+          )}
+          <Power panel={panel} id={id} state={state} />
+          <Menu
+            trigger={
+              <button
+                type="button"
+                aria-label={t('View')}
+                className="grid size-8 place-items-center rounded-md hover:bg-raise"
+              >
+                <Ellipsis className="size-4" />
+              </button>
+            }
+            items={[
+              ...(['all', 'warn', 'error'] as const).map((level) => ({
+                label: { all: t('Everything'), warn: t('Warnings'), error: t('Errors') }[level],
+                checked: view.level === level,
+                onClick: () => setView({ ...view, level }),
+              })),
+              '-',
+              {
+                label: t('Times'),
+                checked: view.times,
+                onClick: () => setView({ ...view, times: !view.times }),
+              },
+              {
+                label: t('Paused'),
+                checked: view.paused,
+                onClick: () => setView({ ...view, paused: !view.paused }),
+              },
+              '-',
+              { label: t('Copy everything'), onClick: () => void copy(handle.current?.copy() ?? '') },
+              {
+                label: t('Clear'),
+                onClick: () => {
+                  buffer.current = []
+                  handle.current?.clear()
+                },
+              },
+            ]}
+          />
+        </span>
+      </div>
+      <div className="relative min-h-0 flex-1">
+        <TerminalView handle={handle} buffer={buffer} view={view} onScroll={setEnd} />
+        {!end && (
+          <Button
+            size="sm"
+            className="absolute end-5 bottom-3 shadow-float"
+            icon={<ArrowDown className="size-4" />}
+            onClick={() => handle.current?.bottom()}
+          >
+            {t('To the end')}
+          </Button>
+        )}
+      </div>
+      {error ? (
+        <div role="alert" className="flex flex-none items-center gap-3 border-t bg-panel px-4 py-2.5">
+          <p className="min-w-0 flex-1">{errorText(error)}</p>
+          <Button size="sm" variant="primary" onClick={() => setRound(round + 1)}>
+            {t('Connect again')}
+          </Button>
+        </div>
+      ) : (
+        <div className="flex flex-none items-center gap-2 border-t bg-panel p-2">
+          <form
+            className="flex min-w-0 flex-1 gap-2"
+            onSubmit={(e) => {
+              e.preventDefault()
+              const c = text.trim()
+              if (!c) return
+              run(c)
+              setText('')
+              handle.current?.bottom()
+            }}
+          >
+            <Input
+              ref={input}
+              aria-label={t('Command')}
+              placeholder={t('Type a command')}
+              className="font-mono"
+              autoComplete="off"
+              spellCheck={false}
+              value={text}
+              onChange={(e) => setText(e.target.value)}
+              onKeyDown={(e) => {
+                const h = history.current
+                if (e.key !== 'ArrowUp' && e.key !== 'ArrowDown') return
+                e.preventDefault()
+                if (h.at < 0) h.draft = text
+                h.at = Math.max(-1, Math.min(h.list.length - 1, h.at + (e.key === 'ArrowUp' ? 1 : -1)))
+                setText(h.at < 0 ? h.draft : h.list[h.at]!)
+              }}
+            />
+            <Button type="submit" aria-label={t('Send')} icon={<Send className="size-4" />} />
+          </form>
+          <span className="relative w-44 max-lg:w-32">
+            <Search
+              aria-hidden
+              className="pointer-events-none absolute start-2.5 top-1/2 size-4 -translate-y-1/2 text-dim"
+            />
+            <Input
+              aria-label={t('Search in the console')}
+              placeholder={t('Search')}
+              className="ps-8!"
+              value={query}
+              onChange={(e) => {
+                setQuery(e.target.value)
+                handle.current?.search(e.target.value)
+              }}
+              onKeyDown={(e) => e.key === 'Enter' && handle.current?.search(query, !e.shiftKey)}
+            />
+          </span>
+          {query && (
+            <>
+              <IconButton
+                size="sm"
+                label={t('Previous match')}
+                icon={<ChevronUp className="size-4" />}
+                onClick={() => handle.current?.search(query, true)}
+              />
+              <IconButton
+                size="sm"
+                label={t('Next match')}
+                icon={<ChevronDown className="size-4" />}
+                onClick={() => handle.current?.search(query)}
+              />
+            </>
+          )}
+        </div>
+      )}
+    </div>
+  )
+}
+/** Start, restart and stop. Killing sits behind stop, for when nothing else helps. */
+export function Power({
+  panel,
+  id,
+  state,
+  vm = false,
+}: {
+  panel: string
+  id: string
+  state: string
+  vm?: boolean
+}) {
+  const [busy, setBusy] = useState<string | null>(null)
+  const go = async (action: string) => {
+    setBusy(action)
+    try {
+      await call('power', { panel, vm, id, action })
+    } catch (e) {
+      toast(errorText(e), { bad: true })
+    }
+    setBusy(null)
+  }
+  const on = isOn(state)
+  const button = (action: string, label: string, icon: React.ReactNode) => (
+    <IconButton
+      size="sm"
+      label={label}
+      disabled={!!busy}
+      icon={icon}
+      onClick={(e: React.MouseEvent) => {
+        e.stopPropagation()
+        void go(action)
+      }}
+    />
+  )
+  return (
+    <span className="flex items-center" onPointerDown={(e) => e.stopPropagation()}>
+      {!on && button('start', t('Start'), <Play className="size-4" />)}
+      {on && button('restart', t('Restart'), <RotateCw className="size-4" />)}
+      {on &&
+        (state === 'stopping'
+          ? button('kill', t('Kill'), <Square className="size-4 fill-current text-bad" />)
+          : button('stop', t('Stop'), <Square className="size-4" />))}
+    </span>
+  )
+}

@@ -1,0 +1,46 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "productName": "Airlink",
+  "identifier": "dev.airlink.desktop",
+  "mainBinaryName": "airlink-desktop",
+  "build": {
+    "beforeDevCommand": "pnpm dev",
+    "beforeBuildCommand": "pnpm build",
+    "devUrl": "http://localhost:5174",
+    "frontendDist": "../ui/dist"
+  },
+  "app": {
+    "windows": [
+      {
+        "label": "main",
+        "title": "Airlink",
+        "width": 1240,
+        "height": 800,
+        "minWidth": 760,
+        "minHeight": 480,
+        "visible": false,
+        "dragDropEnabled": true
+      }
+    ],
+    "security": {
+      "csp": "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; connect-src ipc: http://ipc.localhost; base-uri 'none'; form-action 'none'"
+    }
+  },
+  "bundle": {
+    "active": true,
+    "targets": ["deb", "rpm", "appimage", "nsis", "dmg"],
+    "category": "DeveloperTool",
+    "copyright": "Airlink, MIT License",
+    "shortDescription": "SSH, files and consoles of Airlink",
+    "longDescription": "A client for SSH, SFTP and port forwarding that also opens the consoles and files of servers, websites and virtual machines of an Airlink panel.",
+    "icon": [
+      "icons/32x32.png",
+      "icons/128x128.png",
+      "icons/128x128@2x.png",
+      "icons/icon.icns",
+      "icons/icon.ico"
+    ],
+    "linux": { "deb": { "section": "net" } },
+    "windows": { "nsis": { "installMode": "currentUser" } }
+  }
+}

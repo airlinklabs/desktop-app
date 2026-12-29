@@ -1,0 +1,36 @@
+import { store } from '../panel/ui/core.tsx'
+
+/** Settings of this computer. Nothing secret belongs here. */
+export interface Local {
+  fontSize: number
+  cursor: 'block' | 'bar' | 'underline'
+  blink: boolean
+  copySelect: boolean
+  hidden: boolean
+  view: 'list' | 'grid'
+  places: boolean
+}
+const KEY = 'airlink.desktop'
+const defaults: Local = {
+  fontSize: 13,
+  cursor: 'block',
+  blink: true,
+  copySelect: false,
+  hidden: false,
+  view: 'list',
+  places: true,
+}
+const read = (): Local => {
+  try {
+    return { ...defaults, ...JSON.parse(localStorage.getItem(KEY) ?? '{}') }
+  } catch {
+    return defaults
+  }
+}
+const prefs = store(read())
+export const useLocal = prefs.use
+export const getLocal = prefs.get
+export function setLocal(p: Partial<Local>) {
+  prefs.set({ ...prefs.get(), ...p })
+  localStorage.setItem(KEY, JSON.stringify(prefs.get()))
+}

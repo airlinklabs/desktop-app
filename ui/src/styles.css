@@ -1,0 +1,36 @@
+@import "./panel/styles.css";
+
+/* A program, not a page: nothing outside of its lists scrolls, and labels are not selected by accident. */
+html,
+body,
+#root {
+  height: 100%;
+  overflow: hidden;
+}
+body {
+  user-select: none;
+  -webkit-user-select: none;
+  cursor: default;
+  overscroll-behavior: none;
+}
+input,
+textarea,
+.cm-editor,
+.selectable {
+  user-select: text;
+  -webkit-user-select: text;
+}
+.dragging,
+.dragging * {
+  cursor: grabbing !important;
+}
+.xterm {
+  height: 100%;
+  padding: 8px 4px 4px 12px;
+}
+/* What is about to receive a drop */
+[data-over] {
+  outline: 2px solid var(--info);
+  outline-offset: -2px;
+  background-color: color-mix(in oklab, var(--info) 10%, transparent);
+}

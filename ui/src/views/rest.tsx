@@ -1,0 +1,702 @@
+import { open as pick } from '@tauri-apps/plugin-dialog'
+import { KeyRound, Play, Plus, Trash2 } from 'lucide-react'
+import { useState } from 'react'
+import { change, forwards, hostName, lock, saved, system } from '../lib/core.ts'
+import { call, codeOf, type Forward, failure, type Snippet } from '../lib/ipc.ts'
+import { shell } from '../lib/open.ts'
+import { base } from '../lib/path.ts'
+import { setLocal, useLocal } from '../lib/prefs.ts'
+import { tabs } from '../lib/tabs.ts'
+import { date } from '../panel/lib/format.ts'
+import { getLocale, languages, setLocale, t } from '../panel/lib/i18n.ts'
+import { setPrefs, usePrefs } from '../panel/lib/prefs.ts'
+import {
+  Badge,
+  Button,
+  Checkbox,
+  Code,
+  confirm,
+  copy,
+  Dialog,
+  EmptyState,
+  errorText,
+  Field,
+  Form,
+  IconButton,
+  Input,
+  Menu,
+  Note,
+  PageHeader,
+  Panel,
+  PasswordInput,
+  Segmented,
+  Select,
+  Textarea,
+  Toggle,
+  toast,
+  useAction,
+} from '../panel/ui/core.tsx'
+import { typing } from '../panes/term.tsx'
+
+const drop = async (kind: string, id: string, name: string, body: string) => {
+  const ok = await confirm({ title: t('Delete {name}?', { name }), body, action: t('Delete'), danger: true })
+  if (ok) await change('delete', { kind, id })
+}
+
+// ── Port forwarding ─────────────────────────────────────────────────────
+export function Forwards() {
+  const s = saved.use()
+  const states = forwards.use()
+  const [edit, setEdit] = useState<Partial<Forward> | null>(null)
+  const kinds = { local: t('To here'), remote: t('To the server'), dynamic: t('Proxy') }
+  return (
+    <>
+      <PageHeader
+        title={t('Port forwarding')}
+        description={t('Reach services behind a server as if they ran here, or the other way round.')}
+        actions={
+          <Button
+            variant="primary"
+            disabled={!s.hosts.length}
+            icon={<Plus className="size-4" />}
+            onClick={() => setEdit({})}
+          >
+            {t('New forward')}
+          </Button>
+        }
+      />
+      {!s.forwards.length ? (
+        <EmptyState
+          title={t('No forwards yet')}
+          hint={
+            s.hosts.length
+              ? t('For example a database that only listens on the server itself.')
+              : t('Add a host first.')
+          }
+        />
+      ) : (
+        <ul className="panel rows">
+          {s.forwards.map((f) => {
+            const st = states[f.id]
+            const h = s.hosts.find((x) => x.id === f.host)
+            const on = st && st.state !== 'off'
+            const port = (st?.state === 'on' && st.port) || f.bindPort
+            const here = `${f.bindAddress || '127.0.0.1'}:${port || t('any port')}`
+            const there = `${f.address}:${f.port}`
+            const text =
+              f.kind === 'local'
+                ? `${here} → ${there}`
+                : f.kind === 'remote'
+                  ? `${here} (${h ? hostName(h) : ''}) → ${there}`
+                  : `SOCKS5 ${here}`
+            return (
+              <li key={f.id} className="flex items-center gap-4 px-4 py-3">
+                <Toggle
+                  label={<span className="sr-only">{f.name || text}</span>}
+                  checked={!!on}
+                  onChange={(v: boolean) => void call('forward_set', { id: f.id, on: v })}
+                />
+                <button type="button" className="min-w-0 flex-1 text-start" onClick={() => setEdit(f)}>
+                  <span className="block truncate font-medium">{f.name || text}</span>
+                  <span className="block truncate text-sm text-dim">
+                    {kinds[f.kind]} · {h ? hostName(h) : t('Host')} {f.name && `· ${text}`}
+                  </span>
+                </button>
+                {st?.error ? (
+                  <span className="max-w-64 truncate text-sm text-bad" title={errorText(failure(st.error))}>
+                    {errorText(failure(st.error))}
+                  </span>
+                ) : (
+                  <Badge tone={st?.state === 'on' ? 'ok' : st?.state === 'connecting' ? 'info' : 'off'}>
+                    {st?.state === 'on' ? t('On') : st?.state === 'connecting' ? t('Connecting') : t('Off')}
+                  </Badge>
+                )}
+                <Menu
+                  items={[
+                    { label: t('Edit'), onClick: () => setEdit(f) },
+                    f.kind !== 'remote' && { label: t('Copy address'), onClick: () => void copy(here) },
+                    '-',
+                    {
+                      label: t('Delete'),
+                      danger: true,
+                      onClick: () =>
+                        void drop('forward', f.id, f.name || text, t('Open connections through it end.')),
+                    },
+                  ]}
+                />
+              </li>
+            )
+          })}
+        </ul>
+      )}
+      {edit && <ForwardDialog f={edit} close={() => setEdit(null)} />}
+    </>
+  )
+}
+function ForwardDialog({ f, close }: { f: Partial<Forward>; close: () => void }) {
+  const { hosts } = saved.use()
+  const [v, setV] = useState<Forward>({
+    id: '',
+    name: '',
+    kind: 'local',
+    host: hosts[0]?.id ?? '',
+    bindAddress: '',
+    bindPort: 0,
+    address: '127.0.0.1',
+    port: 0,
+    ...f,
+  })
+  const set = (p: Partial<Forward>) => setV({ ...v, ...p })
+  const port = (label: string, key: 'port' | 'bindPort', min: number, hint?: string) => (
+    <Field label={label} {...(hint ? { hint } : {})}>
+      <Input
+        type="number"
+        required={min > 0}
+        min={min}
+        max={65535}
+        value={v[key] || ''}
+        onChange={(e) => set({ [key]: Number(e.target.value) })}
+      />
+    </Field>
+  )
+  const open = v.kind !== 'remote' && !!v.bindAddress && !/^(127\.|::1$|localhost$)/.test(v.bindAddress)
+  return (
+    <Dialog open onClose={close} title={f.id ? t('Edit forward') : t('New forward')}>
+      <Form
+        submit={t('Save')}
+        cancel={close}
+        onSubmit={async () => {
+          await change('forward_save', { forward: v })
+          if (!f.id) {
+            const made = saved.get().forwards.at(-1)
+            if (made) await call('forward_set', { id: made.id, on: true })
+          }
+          close()
+        }}
+      >
+        <Segmented
+          label={t('Kind')}
+          value={v.kind}
+          onChange={(kind) => set({ kind })}
+          options={[
+            { value: 'local', label: t('To here') },
+            { value: 'remote', label: t('To the server') },
+            { value: 'dynamic', label: t('Proxy') },
+          ]}
+        />
+        <p className="text-sm text-dim">
+          {
+            {
+              local: t('A port of this computer leads to a service that the server can reach.'),
+              remote: t('A port of the server leads to a service that this computer can reach.'),
+              dynamic: t('Programs that use this SOCKS5 proxy reach everything the way the server does.'),
+            }[v.kind]
+          }
+        </p>
+        <Field label={t('Host')}>
+          <Select
+            value={v.host}
+            onChange={(e) => set({ host: e.target.value })}
+            options={hosts.map((h) => ({ value: h.id, label: hostName(h) }))}
+          />
+        </Field>
+        {v.kind !== 'dynamic' && (
+          <div className="grid grid-cols-[1fr_110px] gap-3">
+            <Field label={t('Address of the service')}>
+              <Input
+                required
+                spellCheck={false}
+                value={v.address}
+                onChange={(e) => set({ address: e.target.value })}
+              />
+            </Field>
+            {port(t('Port'), 'port', 1)}
+          </div>
+        )}
+        <div className="grid grid-cols-[1fr_110px] gap-3">
+          <Field label={v.kind === 'remote' ? t('Listen on the server at') : t('Listen here at')}>
+            <Input
+              placeholder="127.0.0.1"
+              spellCheck={false}
+              value={v.bindAddress}
+              onChange={(e) => set({ bindAddress: e.target.value })}
+            />
+          </Field>
+          {port(t('Port'), 'bindPort', 0)}
+        </div>
+        <p className="text-sm text-dim">{t('Without a port, a free one is chosen.')}</p>
+        {open && <Note kind="warn">{t('Other devices in your network can use this address too.')}</Note>}
+        <Field label={t('Name')}>
+          <Input value={v.name} onChange={(e) => set({ name: e.target.value })} />
+        </Field>
+      </Form>
+    </Dialog>
+  )
+}
+
+// ── Keys ────────────────────────────────────────────────────────────────
+export function Keys() {
+  const { keys } = saved.use()
+  const [add, setAdd] = useState<'new' | 'import' | null>(null)
+  const [show, setShow] = useState<string | null>(null)
+  const shown = keys.find((k) => k.id === show)
+  return (
+    <>
+      <PageHeader
+        title={t('Keys')}
+        description={t('Safer than passwords. The private part never leaves this computer.')}
+        actions={
+          <>
+            <Button onClick={() => setAdd('import')}>{t('Import')}</Button>
+            <Button variant="primary" icon={<Plus className="size-4" />} onClick={() => setAdd('new')}>
+              {t('Create key')}
+            </Button>
+          </>
+        }
+      />
+      {!keys.length ? (
+        <EmptyState
+          title={t('No keys yet')}
+          hint={t('Create one and add its public part to your servers.')}
+        />
+      ) : (
+        <ul className="panel rows">
+          {keys.map((k) => (
+            <li key={k.id} className="flex items-center gap-4 px-4 py-3">
+              <KeyRound className="size-4 flex-none text-dim" />
+              <button type="button" className="min-w-0 flex-1 text-start" onClick={() => setShow(k.id)}>
+                <span className="block truncate font-medium">{k.name}</span>
+                <span className="block truncate font-mono text-xs text-dim">
+                  {k.kind} · {k.fingerprint}
+                </span>
+              </button>
+              <Button size="sm" onClick={() => copy(k.public)}>
+                {t('Copy public key')}
+              </Button>
+              <IconButton
+                size="sm"
+                label={t('Delete')}
+                icon={<Trash2 className="size-4" />}
+                onClick={() =>
+                  drop(
+                    'key',
+                    k.id,
+                    k.name,
+                    t('It cannot be restored. Make sure you have another way into your servers.'),
+                  )
+                }
+              />
+            </li>
+          ))}
+        </ul>
+      )}
+      {shown && (
+        <Dialog open onClose={() => setShow(null)} title={shown.name}>
+          <div className="grid gap-4">
+            <p className="text-dim">
+              {t(
+                'Add this line to the file ~/.ssh/authorized_keys on the server, or choose it when you create a virtual machine.',
+              )}
+            </p>
+            <Code copyText={shown.public}>{shown.public}</Code>
+          </div>
+        </Dialog>
+      )}
+      {add && <AddKey how={add} close={() => setAdd(null)} />}
+    </>
+  )
+}
+function AddKey({ how, close }: { how: 'new' | 'import'; close: () => void }) {
+  const [name, setName] = useState('')
+  const [text, setText] = useState('')
+  const [pass, setPass] = useState('')
+  const [ask, setAsk] = useState(false)
+  const [keep, setKeep] = useState(false)
+  const file = async () => {
+    const p = await pick({ multiple: false, directory: false })
+    if (typeof p !== 'string') return
+    try {
+      setText(await call<string>('read_picked', { path: p }))
+      if (!name) setName(base(p.replaceAll('\\', '/')))
+    } catch (e) {
+      toast(errorText(e), { bad: true })
+    }
+  }
+  return (
+    <Dialog open onClose={close} title={how === 'new' ? t('Create key') : t('Import key')}>
+      <Form
+        submit={how === 'new' ? t('Create') : t('Import')}
+        cancel={close}
+        onSubmit={async () => {
+          if (how === 'new') await change('key_generate', { name })
+          else
+            try {
+              await change('key_import', { name, text, passphrase: pass || null, keep })
+            } catch (e) {
+              if (codeOf(e) === 'key_encrypted') setAsk(true)
+              throw e
+            }
+          close()
+        }}
+      >
+        <Field label={t('Name')}>
+          <Input autoFocus required maxLength={80} value={name} onChange={(e) => setName(e.target.value)} />
+        </Field>
+        {how === 'import' && (
+          <>
+            <Field label={t('Private key')}>
+              <Textarea
+                required
+                rows={6}
+                spellCheck={false}
+                className="font-mono text-xs"
+                placeholder="-----BEGIN OPENSSH PRIVATE KEY-----"
+                value={text}
+                onChange={(e) => setText(e.target.value)}
+              />
+            </Field>
+            <Button className="justify-self-start" size="sm" onClick={file}>
+              {t('Choose a file')}
+            </Button>
+            {ask && (
+              <>
+                <Field label={t('Passphrase')}>
+                  <PasswordInput
+                    autoFocus
+                    autoComplete="off"
+                    value={pass}
+                    onChange={(e) => setPass(e.target.value)}
+                  />
+                </Field>
+                <Checkbox
+                  label={t('Save the passphrase in the vault')}
+                  checked={keep}
+                  onChange={(e) => setKeep(e.target.checked)}
+                />
+              </>
+            )}
+          </>
+        )}
+      </Form>
+    </Dialog>
+  )
+}
+
+// ── Snippets ────────────────────────────────────────────────────────────
+/** Into the terminal in front, or into a new one. */
+export function insertSnippet(s: Snippet, enter: boolean) {
+  const now = tabs.get()
+  const pane = now.tabs.find((x) => x.id === now.current)?.active
+  const type = pane ? typing.get(pane) : undefined
+  if (type) type(s.command.replaceAll('\n', '\r') + (enter ? '\r' : ''))
+  return !!type
+}
+export function Snippets() {
+  const { snippets, hosts } = saved.use()
+  const [edit, setEdit] = useState<Snippet | null>(null)
+  return (
+    <>
+      <PageHeader
+        title={t('Snippets')}
+        description={t('Commands you need often. Ctrl+K inserts them into the open terminal.')}
+        actions={
+          <Button
+            variant="primary"
+            icon={<Plus className="size-4" />}
+            onClick={() => setEdit({ id: '', name: '', command: '' })}
+          >
+            {t('New snippet')}
+          </Button>
+        }
+      />
+      {!snippets.length ? (
+        <EmptyState title={t('No snippets yet')} />
+      ) : (
+        <ul className="panel rows">
+          {snippets.map((s) => (
+            <li key={s.id} className="flex items-center gap-4 px-4 py-3">
+              <button type="button" className="min-w-0 flex-1 text-start" onClick={() => setEdit(s)}>
+                <span className="block truncate font-medium">{s.name}</span>
+                <span className="block truncate font-mono text-sm text-dim">{s.command}</span>
+              </button>
+              <Menu
+                trigger={
+                  <button
+                    type="button"
+                    aria-label={t('Run on')}
+                    className="grid size-8 place-items-center rounded-md hover:bg-raise"
+                  >
+                    <Play className="size-4" />
+                  </button>
+                }
+                items={hosts.map((h) => ({ label: hostName(h), onClick: () => shell(h, s.command) }))}
+              />
+              <Menu
+                items={[
+                  { label: t('Edit'), onClick: () => setEdit(s) },
+                  { label: t('Copy'), onClick: () => void copy(s.command) },
+                  '-',
+                  { label: t('Delete'), danger: true, onClick: () => void drop('snippet', s.id, s.name, '') },
+                ]}
+              />
+            </li>
+          ))}
+        </ul>
+      )}
+      {edit && (
+        <Dialog open onClose={() => setEdit(null)} title={edit.id ? t('Edit snippet') : t('New snippet')}>
+          <Form
+            submit={t('Save')}
+            cancel={() => setEdit(null)}
+            onSubmit={async () => {
+              await change('snippet_save', { snippet: edit })
+              setEdit(null)
+            }}
+          >
+            <Field label={t('Name')}>
+              <Input
+                autoFocus
+                required
+                value={edit.name}
+                onChange={(e) => setEdit({ ...edit, name: e.target.value })}
+              />
+            </Field>
+            <Field label={t('Command')}>
+              <Textarea
+                required
+                rows={4}
+                spellCheck={false}
+                className="font-mono"
+                value={edit.command}
+                onChange={(e) => setEdit({ ...edit, command: e.target.value })}
+              />
+            </Field>
+          </Form>
+        </Dialog>
+      )}
+    </>
+  )
+}
+
+// ── Known hosts ─────────────────────────────────────────────────────────
+export function Known() {
+  const { known } = saved.use()
+  return (
+    <>
+      <PageHeader
+        title={t('Known hosts')}
+        description={t('Fingerprints you trust. If a server suddenly shows another one, the app stops.')}
+      />
+      {!known.length ? (
+        <EmptyState title={t('No known hosts yet')} />
+      ) : (
+        <ul className="panel rows">
+          {known.map((k) => (
+            <li key={`${k.host}${k.fingerprint}`} className="flex items-center gap-4 px-4 py-3">
+              <span className="min-w-0 flex-1">
+                <span className="block truncate font-medium">{k.host}</span>
+                <span className="selectable block truncate font-mono text-xs text-dim">
+                  {k.kind} · {k.fingerprint}
+                </span>
+              </span>
+              <span className="text-sm text-dim">{date(k.added)}</span>
+              <IconButton
+                size="sm"
+                label={t('Delete')}
+                icon={<Trash2 className="size-4" />}
+                onClick={() => drop('known', k.host, k.host, t('The app asks again on the next connection.'))}
+              />
+            </li>
+          ))}
+        </ul>
+      )}
+    </>
+  )
+}
+
+// ── Settings ────────────────────────────────────────────────────────────
+export function Settings() {
+  const p = usePrefs()
+  const l = useLocal()
+  const s = saved.use()
+  const sys = system.use()
+  const [password, setPassword] = useState<'set' | 'off' | null>(null)
+  const act = useAction(lock)
+  return (
+    <>
+      <PageHeader title={t('Settings')} />
+      <div className="grid max-w-2xl gap-5">
+        <Panel title={t('Appearance')}>
+          <div className="grid gap-4">
+            <Field label={t('Mode')}>
+              <Segmented
+                label={t('Mode')}
+                value={p.mode}
+                onChange={(mode) => setPrefs({ mode })}
+                options={[
+                  { value: 'system', label: t('System') },
+                  { value: 'dark', label: t('Dark') },
+                  { value: 'light', label: t('Light') },
+                ]}
+              />
+            </Field>
+            <Field label={t('Density')}>
+              <Segmented
+                label={t('Density')}
+                value={p.density}
+                onChange={(density) => setPrefs({ density })}
+                options={[
+                  { value: 'comfortable', label: t('Comfortable') },
+                  { value: 'compact', label: t('Compact') },
+                ]}
+              />
+            </Field>
+            <Field label={t('Language')}>
+              <Select
+                value={getLocale()}
+                onChange={(e) => {
+                  localStorage.setItem('airlink.locale', e.target.value)
+                  void setLocale(e.target.value)
+                }}
+                options={Object.entries(languages).map(([value, label]) => ({ value, label }))}
+              />
+            </Field>
+          </div>
+        </Panel>
+        <Panel title={t('Terminal')}>
+          <div className="grid gap-4">
+            <Field label={t('Text size')}>
+              <Input
+                type="number"
+                min={8}
+                max={28}
+                value={l.fontSize}
+                onChange={(e) => {
+                  const n = Number(e.target.value)
+                  if (n >= 8 && n <= 28) setLocal({ fontSize: n })
+                }}
+              />
+            </Field>
+            <Field label={t('Cursor')}>
+              <Segmented
+                label={t('Cursor')}
+                value={l.cursor}
+                onChange={(cursor) => setLocal({ cursor })}
+                options={[
+                  { value: 'block', label: t('Filled') },
+                  { value: 'bar', label: t('Bar') },
+                  { value: 'underline', label: t('Underline') },
+                ]}
+              />
+            </Field>
+            <Toggle
+              label={t('Cursor blinks')}
+              checked={l.blink}
+              onChange={(blink: boolean) => setLocal({ blink })}
+            />
+            <Toggle
+              label={t('Copy when selecting')}
+              checked={l.copySelect}
+              onChange={(copySelect: boolean) => setLocal({ copySelect })}
+            />
+          </div>
+        </Panel>
+        <Panel
+          title={t('Vault')}
+          description={
+            s.masterPassword
+              ? t('Hosts, passwords and keys are encrypted with your master password.')
+              : t('Hosts, passwords and keys are encrypted. The key is kept by your system.')
+          }
+        >
+          <div className="flex flex-wrap gap-2">
+            <Button onClick={() => setPassword('set')}>
+              {s.masterPassword ? t('Change master password') : t('Set a master password')}
+            </Button>
+            {s.masterPassword && (
+              <Button onClick={() => setPassword('off')}>{t('Remove master password')}</Button>
+            )}
+            {s.masterPassword && (
+              <Button busy={act.busy} onClick={() => act.run()}>
+                {t('Lock now')}
+              </Button>
+            )}
+          </div>
+        </Panel>
+        <p className="text-sm text-dim">Airlink {sys.version}</p>
+      </div>
+      {password === 'set' && (
+        <Dialog
+          open
+          onClose={() => setPassword(null)}
+          title={t('Master password')}
+          description={t('You are asked for it when the app starts. Nobody can restore it.')}
+        >
+          <NewPassword
+            submit={t('Save')}
+            cancel={() => setPassword(null)}
+            run={async (password) => {
+              await change('vault_password', { password })
+              setPassword(null)
+              toast(t('Saved'))
+            }}
+          />
+        </Dialog>
+      )}
+      {password === 'off' && (
+        <Dialog
+          open
+          onClose={() => setPassword(null)}
+          title={t('Remove master password')}
+          description={t('Whoever uses your account on this computer can then open the vault.')}
+        >
+          <Form
+            submit={t('Remove')}
+            cancel={() => setPassword(null)}
+            onSubmit={async () => {
+              await change('vault_password', { password: null })
+              setPassword(null)
+            }}
+          >
+            {null}
+          </Form>
+        </Dialog>
+      )}
+    </>
+  )
+}
+export function NewPassword({
+  run,
+  submit,
+  cancel,
+}: {
+  run: (p: string) => Promise<void>
+  submit: string
+  cancel?: () => void
+}) {
+  const [a, setA] = useState('')
+  const [b, setB] = useState('')
+  return (
+    <Form submit={submit} {...(cancel ? { cancel } : {})} disabled={!a || a !== b} onSubmit={() => run(a)}>
+      <Field label={t('New password')} hint={t('At least 8 characters')}>
+        <PasswordInput
+          autoFocus
+          required
+          minLength={8}
+          autoComplete="new-password"
+          value={a}
+          onChange={(e) => setA(e.target.value)}
+        />
+      </Field>
+      <Field label={t('Repeat password')}>
+        <PasswordInput
+          required
+          autoComplete="new-password"
+          value={b}
+          onChange={(e) => setB(e.target.value)}
+        />
+      </Field>
+      {!!b && a !== b && <p className="text-sm text-bad">{t('The passwords are not the same.')}</p>}
+    </Form>
+  )
+}
