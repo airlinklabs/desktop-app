@@ -8,10 +8,12 @@ import {
   Search,
   Send,
   Square,
+  X,
 } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
 import { useDrop } from '../lib/drag.ts'
 import { call, failure, openTerminal } from '../lib/ipc.ts'
+import { useNarrow } from '../lib/phone.ts'
 import { attach } from '../lib/share.ts'
 import { isOn, stateOf } from '../lib/state.ts'
 import type { Pane } from '../lib/tabs.ts'
@@ -27,6 +29,7 @@ import {
   IconButton,
   Input,
   Menu,
+  type MenuItem,
   toast,
 } from '../panel/ui/core.tsx'
 import TerminalView, { type TerminalHandle, type View } from '../panel/ui/terminal.tsx'
@@ -132,6 +135,10 @@ export function ConsolePane({ pane, active, visible }: { pane: Pane; active: boo
     })
     return () => void typing.delete(pane.id)
   })
+  const narrow = useNarrow()
+  // On a phone there is room for the command or for the search
+  const [seek, setSeek] = useState(false)
+  const hunt = narrow && seek
   const drop = useDrop({ into: () => ({ place: { kind: 'server', panel, id }, dir: '/' }) })
   const [tone, label] = stateOf(state)
   return (
@@ -163,6 +170,8 @@ export function ConsolePane({ pane, active, visible }: { pane: Pane; active: boo
               </button>
             }
             items={[
+              narrow && { label: t('Search'), onClick: () => setSeek(true) },
+              narrow && '-',
               ...(['all', 'warn', 'error'] as const).map((level) => ({
                 label: { all: t('Everything'), warn: t('Warnings'), error: t('Errors') }[level],
                 checked: view.level === level,
@@ -222,7 +231,7 @@ export function ConsolePane({ pane, active, visible }: { pane: Pane; active: boo
       ) : (
         <div className="flex flex-none items-center gap-2 border-t bg-panel p-2">
           <form
-            className="flex min-w-0 flex-1 gap-2"
+            className={hunt ? 'hidden' : 'flex min-w-0 flex-1 gap-2'}
             onSubmit={(e) => {
               e.preventDefault()
               const c = text.trim()
@@ -252,7 +261,9 @@ export function ConsolePane({ pane, active, visible }: { pane: Pane; active: boo
             />
             <Button type="submit" aria-label={t('Send')} icon={<Send className="size-4" />} />
           </form>
-          <span className="relative w-44 max-lg:w-32">
+          <span
+            className={!narrow ? 'relative w-44 max-lg:w-32' : hunt ? 'relative min-w-0 flex-1' : 'hidden'}
+          >
             <Search
               aria-hidden
               className="pointer-events-none absolute start-2.5 top-1/2 size-4 -translate-y-1/2 text-dim"
@@ -285,12 +296,38 @@ export function ConsolePane({ pane, active, visible }: { pane: Pane; active: boo
               />
             </>
           )}
+          {hunt && (
+            <IconButton
+              size="sm"
+              label={t('Close')}
+              icon={<X className="size-4" />}
+              onClick={() => {
+                setSeek(false)
+                setQuery('')
+                handle.current?.search('')
+              }}
+            />
+          )}
         </div>
       )}
     </div>
   )
 }
 /** Start, restart and stop. Killing sits behind stop, for when nothing else helps. */
+/** The same as menu entries, for a phone where the buttons leave no room for the name */
+export function powerItems(panel: string, id: string, state: string, vm = false): MenuItem[] {
+  const item = (action: string, label: string, icon: React.ReactNode) => ({
+    label,
+    icon,
+    onClick: () =>
+      void call('power', { panel, vm, id, action }).catch((e) => toast(errorText(e), { bad: true })),
+  })
+  if (!isOn(state)) return [item('start', t('Start'), <Play />)]
+  return [
+    item('restart', t('Restart'), <RotateCw />),
+    state === 'stopping' ? item('kill', t('Kill'), <Square />) : item('stop', t('Stop'), <Square />),
+  ]
+}
 export function Power({
   panel,
   id,

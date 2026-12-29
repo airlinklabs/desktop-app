@@ -123,7 +123,7 @@ function Ask({ q }: { q: Question }) {
             {line(t('Fingerprint'), d.fingerprint)}
             {changed && line(t('Before'), (d.before ?? []).join('\n'))}
           </dl>
-          <div className="flex justify-end gap-2">
+          <div className="flex flex-wrap justify-end gap-2">
             <Button autoFocus={changed} onClick={no}>
               {t('Do not connect')}
             </Button>
@@ -187,7 +187,7 @@ function Ask({ q }: { q: Question }) {
             onChange={(e) => setRemember(e.target.checked)}
           />
         )}
-        <div className="flex justify-end gap-2">
+        <div className="flex flex-wrap justify-end gap-2">
           <Button onClick={no}>{t('Cancel')}</Button>
           <Button type="submit" variant="primary">
             {t('Continue')}

@@ -1,11 +1,11 @@
 import { open as pick } from '@tauri-apps/plugin-dialog'
-import { KeyRound, Play, Plus, Trash2 } from 'lucide-react'
+import { Copy, KeyRound, Play, Plus, Trash2 } from 'lucide-react'
 import { useEffect, useState } from 'react'
 import { change, forwards, hostName, lock, saved, system } from '../lib/core.ts'
 import { call, codeOf, type Forward, failure, type Snippet } from '../lib/ipc.ts'
 import { shell } from '../lib/open.ts'
 import { base } from '../lib/path.ts'
-import { isPhone } from '../lib/phone.ts'
+import { isPhone, useNarrow } from '../lib/phone.ts'
 import { setLocal, useLocal } from '../lib/prefs.ts'
 import { tabs } from '../lib/tabs.ts'
 import { date } from '../panel/lib/format.ts'
@@ -47,6 +47,7 @@ const drop = async (kind: string, id: string, name: string, body: string) => {
 
 // ── Port forwarding ─────────────────────────────────────────────────────
 export function Forwards() {
+  const narrow = useNarrow()
   const s = saved.use()
   const states = forwards.use()
   const [edit, setEdit] = useState<Partial<Forward> | null>(null)
@@ -91,6 +92,15 @@ export function Forwards() {
                 : f.kind === 'remote'
                   ? `${here} (${h ? hostName(h) : ''}) → ${there}`
                   : `SOCKS5 ${here}`
+            const state = st?.error ? (
+              <span className="block max-w-64 truncate text-sm text-bad" title={errorText(failure(st.error))}>
+                {errorText(failure(st.error))}
+              </span>
+            ) : (
+              <Badge tone={st?.state === 'on' ? 'ok' : st?.state === 'connecting' ? 'info' : 'off'}>
+                {st?.state === 'on' ? t('On') : st?.state === 'connecting' ? t('Connecting') : t('Off')}
+              </Badge>
+            )
             return (
               <li key={f.id} className="flex items-center gap-4 px-4 py-3">
                 <Toggle
@@ -103,16 +113,9 @@ export function Forwards() {
                   <span className="block truncate text-sm text-dim">
                     {kinds[f.kind]} · {h ? hostName(h) : t('Host')} {f.name && `· ${text}`}
                   </span>
+                  {narrow && state}
                 </button>
-                {st?.error ? (
-                  <span className="max-w-64 truncate text-sm text-bad" title={errorText(failure(st.error))}>
-                    {errorText(failure(st.error))}
-                  </span>
-                ) : (
-                  <Badge tone={st?.state === 'on' ? 'ok' : st?.state === 'connecting' ? 'info' : 'off'}>
-                    {st?.state === 'on' ? t('On') : st?.state === 'connecting' ? t('Connecting') : t('Off')}
-                  </Badge>
-                )}
+                {!narrow && state}
                 <Menu
                   items={[
                     { label: t('Edit'), onClick: () => setEdit(f) },
@@ -238,6 +241,7 @@ function ForwardDialog({ f, close }: { f: Partial<Forward>; close: () => void })
 
 // ── Keys ────────────────────────────────────────────────────────────────
 export function Keys() {
+  const narrow = useNarrow()
   const { keys } = saved.use()
   const [add, setAdd] = useState<'new' | 'import' | null>(null)
   const [show, setShow] = useState<string | null>(null)
@@ -274,9 +278,18 @@ export function Keys() {
                   {k.kind} · {k.fingerprint}
                 </span>
               </button>
-              <Button size="sm" onClick={() => copy(k.public)}>
-                {t('Copy public key')}
-              </Button>
+              {narrow ? (
+                <IconButton
+                  size="sm"
+                  label={t('Copy public key')}
+                  icon={<Copy className="size-4" />}
+                  onClick={() => copy(k.public)}
+                />
+              ) : (
+                <Button size="sm" onClick={() => copy(k.public)}>
+                  {t('Copy public key')}
+                </Button>
+              )}
               <IconButton
                 size="sm"
                 label={t('Delete')}
@@ -505,7 +518,7 @@ export function Known() {
                   {k.kind} · {k.fingerprint}
                 </span>
               </span>
-              <span className="text-sm text-dim">{date(k.added)}</span>
+              <span className="text-sm text-dim max-sm:hidden">{date(k.added)}</span>
               <IconButton
                 size="sm"
                 label={t('Delete')}

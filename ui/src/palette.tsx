@@ -115,7 +115,7 @@ function Inner({ where }: { where: boolean }) {
           }
         }}
       />
-      <ul ref={list} className="mt-2 max-h-[50vh] overflow-y-auto">
+      <ul ref={list} className="mt-2 max-h-[50vh] overflow-x-hidden overflow-y-auto">
         {hits.map((h, i) => (
           <li key={h.key}>
             <button
@@ -128,7 +128,7 @@ function Inner({ where }: { where: boolean }) {
               onClick={(e) => go(h, e.shiftKey)}
             >
               {h.icon}
-              <span className="min-w-0 flex-none truncate">{h.name}</span>
+              <span className="min-w-0 max-w-[70%] flex-none truncate">{h.name}</span>
               <span className="min-w-0 flex-1 truncate text-end text-sm text-dim">{h.sub}</span>
             </button>
           </li>

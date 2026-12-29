@@ -457,7 +457,11 @@ export function Dialog({
             </div>
           )}
           {children && (
-            <div className={clsx('min-h-0 overflow-y-auto', bare ? 'p-3' : 'px-6 pt-1 pb-6')}>{children}</div>
+            <div
+              className={clsx('min-h-0 overflow-x-hidden overflow-y-auto', bare ? 'p-3' : 'px-6 pt-1 pb-6')}
+            >
+              {children}
+            </div>
           )}
         </D.Popup>
       </D.Portal>
@@ -947,7 +951,7 @@ export function Segmented<T extends string>({
     <div
       role="radiogroup"
       aria-label={label}
-      className="inline-flex w-fit max-w-full overflow-x-auto rounded-md border border-edge bg-field p-1"
+      className="inline-flex w-fit max-w-full flex-wrap rounded-md border border-edge bg-field p-1"
     >
       {options.map((o) => (
         <button

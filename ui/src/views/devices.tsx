@@ -3,7 +3,7 @@ import { useEffect, useState } from 'react'
 import { around, change, loadAround, saved } from '../lib/core.ts'
 import { call, type Device } from '../lib/ipc.ts'
 import { code } from '../lib/links.ts'
-import { isPhone } from '../lib/phone.ts'
+import { isPhone, useNarrow } from '../lib/phone.ts'
 import { Qr } from '../lib/qr.tsx'
 import { t } from '../panel/lib/i18n.ts'
 import {
@@ -34,6 +34,7 @@ const systems: Record<string, string> = {
 }
 /** The devices of the same person. They keep the same data without any server. */
 export function Devices() {
+  const narrow = useNarrow()
   const { devices } = saved.use()
   const a = around.use()
   const [add, setAdd] = useState(false)
@@ -86,6 +87,15 @@ export function Devices() {
             {list.map((d) => {
               const me = d.id === a?.me
               const on = me || a?.live.includes(d.id)
+              const state = (
+                <Badge tone={on ? 'ok' : 'off'}>
+                  {!on
+                    ? t('Not reachable')
+                    : a?.relayed.includes(d.id)
+                      ? t('Connected through a relay')
+                      : t('Connected directly')}
+                </Badge>
+              )
               return (
                 <li key={d.id} className="flex items-center gap-4 px-4 py-3">
                   {d.os === 'android' ? (
@@ -98,16 +108,9 @@ export function Devices() {
                     <span className="block truncate text-sm text-dim">
                       {me ? t('This device') : (systems[d.os] ?? d.os)}
                     </span>
+                    {!me && narrow && state}
                   </span>
-                  {!me && (
-                    <Badge tone={on ? 'ok' : 'off'}>
-                      {!on
-                        ? t('Not reachable')
-                        : a?.relayed.includes(d.id)
-                          ? t('Connected through a relay')
-                          : t('Connected directly')}
-                    </Badge>
-                  )}
+                  {!me && !narrow && state}
                   <Menu
                     items={[
                       me && { label: t('Rename'), onClick: () => setName(true) },

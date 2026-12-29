@@ -21,7 +21,7 @@ import { useDrop } from '../lib/drag.ts'
 import { call, codeOf, type Host, type HostInput, type Panel, type Vm } from '../lib/ipc.ts'
 import { code, connecting } from '../lib/links.ts'
 import { inPanel, localShell, machine, serial, shell } from '../lib/open.ts'
-import { isPhone } from '../lib/phone.ts'
+import { isPhone, useNarrow } from '../lib/phone.ts'
 import { stateOf } from '../lib/state.ts'
 import { tabs } from '../lib/tabs.ts'
 import { type Kind, loadOf, type Thing, ThingIcon, useThings } from '../lib/things.tsx'
@@ -52,7 +52,7 @@ import {
   toast,
   toastError,
 } from '../panel/ui/core.tsx'
-import { Power } from '../panes/console.tsx'
+import { Power, powerItems } from '../panes/console.tsx'
 import { scan, sharing } from './codes.tsx'
 
 const asInput = (h?: Partial<Host>): HostInput => ({
@@ -88,6 +88,7 @@ const kinds: [Kind, () => string][] = [
 ]
 /** Everything in one place: SSH hosts, and the servers, websites and machines of the panels. */
 export function Hosts() {
+  const narrow = useNarrow()
   const s = saved.use()
   const o = overviews.use()
   const all = useThings()
@@ -192,7 +193,10 @@ export function Hosts() {
             onChange={setOnly}
             options={[
               { value: 'all' as Filter, label: t('All') },
-              ...has.map(([value, label]) => ({ value: value as Filter, label: label() })),
+              ...has.map(([value, label]) => ({
+                value: value as Filter,
+                label: narrow && value === 'vm' ? 'VMs' : label(),
+              })),
             ]}
           />
         </div>
@@ -272,7 +276,7 @@ function PanelHead({ p }: { p: Panel }) {
         <Logo className="me-2 h-4 flex-none" />
         <h2 className="min-w-0 flex-1 truncate font-medium">
           {p.name || 'Airlink'}
-          <span className="ms-2 text-sm font-normal text-dim">
+          <span className="ms-2 text-sm font-normal text-dim max-sm:ms-0 max-sm:block max-sm:truncate">
             {p.user} · {new URL(p.url).host}
           </span>
         </h2>
@@ -393,6 +397,7 @@ const machineState = (v: Vm) =>
   v.suspended ? 'suspended' : !v.node.online ? 'unknown' : v.status === 'ready' ? v.state : v.status
 function Card({ x, edit }: { x: Thing; edit: (h: Partial<Host>) => void }) {
   // Files dropped on a server go into its folder. For the others, waiting opens their files.
+  const narrow = useNarrow()
   const target = x.kind === 'server' || x.kind === 'site' ? { place: x.place!, dir: '/' } : null
   const ref = useDrop({ into: () => target, rest: () => x.ways[1].run(false) })
   const state =
@@ -410,6 +415,9 @@ function Card({ x, edit }: { x: Thing; edit: (h: Partial<Host>) => void }) {
       icon: w.icon,
       onClick: () => void w.run(false),
     })),
+    ...(narrow && x.kind !== 'host'
+      ? powerItems(x.panel.id, x.key, x.kind === 'vm' ? x.vm.state : x.server.status, x.kind === 'vm')
+      : []),
   ]
   const items: (MenuItem | '-')[] =
     x.kind === 'host'
@@ -468,7 +476,7 @@ function Card({ x, edit }: { x: Thing; edit: (h: Partial<Host>) => void }) {
           </span>
         </button>
         <span className="flex flex-none items-center">
-          {x.kind !== 'host' && (
+          {x.kind !== 'host' && !narrow && (
             <Power
               panel={x.panel.id}
               id={x.key}

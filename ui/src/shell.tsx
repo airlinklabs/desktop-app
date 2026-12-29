@@ -282,7 +282,7 @@ export function Shell() {
       <main className="relative min-h-0 flex-1">
         <div className={clsx('absolute inset-0 flex', tab && 'hidden')}>
           {!narrow && <Nav now={now} />}
-          <div className="min-w-0 flex-1 overflow-y-auto">
+          <div className="min-w-0 flex-1 overflow-x-hidden overflow-y-auto">
             <div className={clsx('mx-auto max-w-6xl', narrow ? 'px-4 py-5' : 'px-7 py-6')}>
               {now === 'hosts' && <Hosts />}
               {now === 'forwards' && <Forwards />}

@@ -1,5 +1,11 @@
 # Changes
 
+## [0.5.2]
+
+- Phone: every page fits the screen. Nothing is cut off or has to be moved sideways any more, also with long names
+- Phone: QR codes are read much sooner. The app looks only at what is in the frame, in full detail, uses the main camera and zooms in a little, so that the phone can be held further away. Tap the picture to focus again
+- Phone: the console of a server has the whole width for commands. The search is in its menu
+
 ## [0.5.1]
 
 - Phone: scanning a QR code no longer closes the app. It works without services of Google now

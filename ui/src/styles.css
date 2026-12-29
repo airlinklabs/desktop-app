@@ -7,6 +7,12 @@ body,
   height: 100%;
   overflow: hidden;
 }
+/* A column of a grid is as wide as the grid, not as its longest line. Otherwise a long name widens the page. */
+@layer base {
+  .grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
 body {
   user-select: none;
   -webkit-user-select: none;

@@ -164,6 +164,7 @@
  "Editor on this computer": "Editor auf diesem Computer",
  "Either the server was set up again, or somebody is between you and it and could read along. Only continue if you know why the key changed.": "Entweder wurde der Server neu aufgesetzt, oder jemand sitzt dazwischen und könnte mitlesen. Mach nur weiter, wenn du weißt, warum sich der Schlüssel geändert hat.",
  "Empty: you are asked when connecting.": "Leer: Du wirst beim Verbinden gefragt.",
+ "End": "Ende",
  "End of the line": "Ende der Zeile",
  "Ended": "Beendet",
  "Ended with exit code {code}": "Beendet mit Exit-Code {code}",
@@ -210,6 +211,7 @@
  "Hide keyboard": "Tastatur ausblenden",
  "Hide password": "Passwort verbergen",
  "Hide places": "Orte ausblenden",
+ "Home": "Pos1",
  "Home folder": "Persönlicher Ordner",
  "Host": "Host",
  "Hosts": "Hosts",
@@ -509,6 +511,7 @@
  "The backup storage cannot be reached.": "Der Backup-Speicher ist nicht erreichbar.",
  "The backup storage cannot be read. Its key or content does not match.": "Der Backup-Speicher ist nicht lesbar. Schlüssel oder Inhalt passen nicht zusammen.",
  "The backup storage refused the request. {message}": "Der Backup-Speicher hat die Anfrage abgelehnt. {message}",
+ "The camera does not start.": "Die Kamera startet nicht.",
  "The check that you are human failed. Try again.": "Die Prüfung, ob du ein Mensch bist, ist fehlgeschlagen. Versuche es noch einmal.",
  "The checksum does not match, so the file was not used.": "Die Prüfsumme stimmt nicht, daher wurde die Datei nicht verwendet.",
  "The code has expired.": "Der Code ist abgelaufen.",
@@ -974,8 +977,5 @@
  "{plugin} did not answer. Try again in a moment.": "{plugin} hat nicht geantwortet. Versuche es gleich noch einmal.",
  "{time} left": "noch {time}",
  "“{key}” is also set in line {line}. The last one counts.": "„{key}“ steht auch in Zeile {line}. Die letzte zählt.",
- "…": "…",
- "End": "Ende",
- "Home": "Pos1",
- "The camera does not start.": "Die Kamera startet nicht."
+ "…": "…"
 }
