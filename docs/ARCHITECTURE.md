@@ -25,7 +25,7 @@ The interface only calls the commands in `app/src/lib.rs` and hears the event `c
 
 **Android.** The core is the same. `phone.rs` and `PhonePlugin.kt` do what needs the system: the key of the vault in the Android Keystore, access to files, sharing a text, and a notice that keeps connections open in the background. There is no local terminal, and files open in other apps.
 
-**Updates.** Apps read `latest.json` of the newest release on GitHub. `scripts/release.ts` writes it and signs every file together with its version, and the app installs nothing without a fitting signature (`app/src/update.rs`, for phones `core/src/update.rs`). Android also checks that the key of the app stays the same. Two keys matter, and neither is in the repository: the update key and the key store of Android. If one is lost, installed apps accept no more updates. The workflow reads them from the secrets `UPDATE_KEY`, `UPDATE_KEY_PASSWORD`, `ANDROID_KEYSTORE` (the file in Base64) and `ANDROID_KEYSTORE_PASSWORD`.
+**Updates.** Apps read `latest.json` of the newest release on GitHub. `scripts/release.ts` writes it and signs every file together with its version, and the app installs nothing without a fitting signature (`app/src/update.rs`, for phones `core/src/update.rs`). Android also checks that the key of the app stays the same. Two keys matter, and neither is in the repository: the update key and the key store of Android. If one is lost, installed apps accept no more updates. The workflow reads both from the secret `SIGNING`: JSON in Base64 with `updateKey`, `updatePassword`, `keystore` (the file in Base64) and `keystorePassword`.
 
 ## What protects the data
 

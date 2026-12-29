@@ -68,6 +68,6 @@ Phones only take an update that is signed with the same key. Its place stands in
 
 The workflow "Build" on GitHub makes the installers for all systems. Windows and macOS do not know the publisher yet, so they warn at the first start.
 
-For a release, raise the version in `Cargo.toml` and `package.json`, describe it in `CHANGELOG.md` and push a tag such as `v0.4.0`. Everything is built, signed and published, and installed apps update to it.
+For a release, raise the version in `Cargo.toml` and `package.json`, describe it in `CHANGELOG.md` and start the workflow with "release" ticked. Everything is built, signed and published, and installed apps update to it.
 
 [How it is built](docs/ARCHITECTURE.md) explains the parts and what protects the data.

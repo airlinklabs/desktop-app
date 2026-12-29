@@ -1,27 +1,26 @@
 name: Build
-# By hand it only builds. A tag such as v0.4.0 also publishes a release, and installed apps update to it.
-# A release needs these secrets of the repository, see docs/ARCHITECTURE.md:
-#   UPDATE_KEY, UPDATE_KEY_PASSWORD, ANDROID_KEYSTORE (the file in Base64), ANDROID_KEYSTORE_PASSWORD
+# Started by hand. With "release" it also publishes the version of package.json, and installed apps update to it.
+# A release needs the secret SIGNING, which holds both keys, see docs/ARCHITECTURE.md.
 on:
   workflow_dispatch:
-  push:
-    tags: ["v*"]
+    inputs:
+      release: { description: Publish this version as a release, type: boolean, default: false }
 permissions:
   contents: read
-concurrency: { group: "build-${{ github.ref }}" }
+concurrency: { group: build }
 jobs:
   test:
     runs-on: ubuntu-24.04
-    env:
-      READY: ${{ secrets.UPDATE_KEY != '' && secrets.UPDATE_KEY_PASSWORD != '' && secrets.ANDROID_KEYSTORE != '' && secrets.ANDROID_KEYSTORE_PASSWORD != '' }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - if: github.ref_type == 'tag'
+      - if: inputs.release
+        env: { SIGNING: "${{ secrets.SIGNING }}", GH_TOKEN: "${{ github.token }}" }
         run: |
-          [[ $READY == true ]] || { echo "::error::Secrets for signing are missing (Settings > Secrets and variables > Actions)."; exit 1; }
+          base64 -d <<<"$SIGNING" 2>/dev/null | jq -e '.updateKey and .updatePassword and .keystore and .keystorePassword' >/dev/null 2>&1 ||
+            { echo "::error::The secret SIGNING is missing or not complete (Settings > Secrets and variables > Actions)."; exit 1; }
           v=$(jq -r .version package.json)
-          [[ $GITHUB_REF_NAME == "v$v" ]] || { echo "::error::The tag is $GITHUB_REF_NAME, but package.json says $v."; exit 1; }
           grep -qF "## [$v]" CHANGELOG.md || { echo "::error::CHANGELOG.md has no section [$v]."; exit 1; }
+          ! gh release view "v$v" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1 || { echo "::error::Version $v is already published. Raise it in package.json and Cargo.toml."; exit 1; }
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with: { node-version: 26.15.1, cache: pnpm }
@@ -67,9 +66,6 @@ jobs:
   android:
     needs: test
     runs-on: ubuntu-24.04
-    env:
-      KEYSTORE: ${{ secrets.ANDROID_KEYSTORE }}
-      KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
@@ -78,11 +74,14 @@ jobs:
       - run: rustup target add aarch64-linux-android
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
       - run: pnpm install --frozen-lockfile
-      - if: env.KEYSTORE != ''
+      - if: inputs.release
+        env: { SIGNING: "${{ secrets.SIGNING }}" }
         run: |
+          all=$(base64 -d <<<"$SIGNING")
+          password=$(jq -r .keystorePassword <<<"$all"); echo "::add-mask::$password"
           cd app/gen/android
-          base64 -d <<<"$KEYSTORE" >keystore.jks
-          printf 'storeFile=%s\nkeyAlias=airlink\npassword=%s\n' "$PWD/keystore.jks" "$KEYSTORE_PASSWORD" >keystore.properties
+          jq -r .keystore <<<"$all" | base64 -d >keystore.jks
+          printf 'storeFile=%s\nkeyAlias=airlink\npassword=%s\n' "$PWD/keystore.jks" "$password" >keystore.properties
       - run: |
           export JAVA_HOME=$JAVA_HOME_21_X64 NDK_HOME=$ANDROID_HOME/ndk/29.0.14206865
           yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-36" "build-tools;36.0.0" "ndk;29.0.14206865" >/dev/null || true
@@ -94,7 +93,7 @@ jobs:
         with: { name: airlink-android, path: out, if-no-files-found: error }
   publish:
     needs: [build, android]
-    if: github.ref_type == 'tag'
+    if: inputs.release
     runs-on: ubuntu-24.04
     permissions:
       contents: write
@@ -107,12 +106,16 @@ jobs:
       - run: pnpm install --frozen-lockfile
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with: { pattern: "airlink-*", merge-multiple: true, path: release/files }
-      - env:
-          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.UPDATE_KEY }}
-          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.UPDATE_KEY_PASSWORD }}
-        run: node scripts/release.ts release/files "${GITHUB_REF_NAME#v}"
+      - env: { SIGNING: "${{ secrets.SIGNING }}" }
+        run: |
+          all=$(base64 -d <<<"$SIGNING")
+          TAURI_SIGNING_PRIVATE_KEY=$(jq -r .updateKey <<<"$all"); echo "::add-mask::$TAURI_SIGNING_PRIVATE_KEY"
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD=$(jq -r .updatePassword <<<"$all"); echo "::add-mask::$TAURI_SIGNING_PRIVATE_KEY_PASSWORD"
+          export TAURI_SIGNING_PRIVATE_KEY TAURI_SIGNING_PRIVATE_KEY_PASSWORD
+          node scripts/release.ts release/files "$(jq -r .version package.json)"
       # Apps read the newest release. It only appears when all files are in it.
       - env: { GH_TOKEN: "${{ github.token }}" }
         run: |
-          gh release create "$GITHUB_REF_NAME" release/files/* --draft --verify-tag --title "Airlink ${GITHUB_REF_NAME#v}" --notes-file release/notes.md
-          gh release edit "$GITHUB_REF_NAME" --draft=false --latest
+          v=$(jq -r .version package.json)
+          gh release create "v$v" release/files/* --draft --target "$GITHUB_SHA" --title "Airlink $v" --notes-file release/notes.md
+          gh release edit "v$v" --draft=false --latest
