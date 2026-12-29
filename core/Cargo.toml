@@ -34,6 +34,8 @@ quinn = { version = "0.11.12", default-features = false, features = ["runtime-to
 socket2 = "0.6.7"
 if-addrs = "0.16.0"
 igd-next = { version = "0.18.0", features = ["aio_tokio"] }
+minisign-verify = "0.3.2"
+semver = "1.0.28"
 [target.'cfg(not(target_os = "android"))'.dependencies]
 portable-pty = "0.9.0"
 rustls-native-certs = "0.8.5"

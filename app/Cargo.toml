@@ -25,6 +25,7 @@ tauri-plugin-opener = "2"
 airlink-desktop-drop = { path = "../drop" }
 tauri-plugin-drag = "2"
 tauri-plugin-single-instance = { version = "2", features = ["deep-link"] }
+tauri-plugin-updater = "2"
 tauri-plugin-window-state = "2"
 [target.'cfg(any(target_os = "android", target_os = "ios"))'.dependencies]
 tauri-plugin-barcode-scanner = "2"

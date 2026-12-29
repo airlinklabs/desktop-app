@@ -11,6 +11,8 @@ export interface Local {
   places: boolean
   /** Path of the editor for files. Empty is the first one that is installed. */
   editor: string
+  /** Load and install new versions without being asked */
+  updates: boolean
 }
 const KEY = 'airlink.desktop'
 const defaults: Local = {
@@ -22,6 +24,7 @@ const defaults: Local = {
   view: 'list',
   places: true,
   editor: '',
+  updates: true,
 }
 const read = (): Local => {
   try {

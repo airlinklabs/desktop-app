@@ -13,8 +13,13 @@ SSH, files, port forwarding and the consoles of [Airlink](https://github.com/pik
 - **All devices the same:** scan a QR code with the phone, and hosts, keys, snippets and panels stay in step on every device. Directly between them, without an account or a server
 - **Share a terminal:** give somebody a code, and they see your SSH session, local terminal or server console. You decide whether they may type, and end it with one click. They never get your login
 - **Share a host:** an encrypted code with a password adds a host with its login to somebody else's app
+- **Up to date:** new versions are loaded in the background and installed when you close the app. A phone asks first
 - **Encrypted:** hosts, passwords and keys lie in a vault. Its key is kept by the system, or by a master password
 - English and German, light and dark
+
+## Install
+
+Take the newest file from the [releases](https://github.com/airlinklabs/desktop-app/releases/latest): `-setup.exe` for Windows, `.dmg` for macOS, `.AppImage`, `.deb` or `.rpm` for Linux, `.apk` for Android 11 and newer. Later versions come by themselves.
 
 ## Devices without a server
 
@@ -61,6 +66,8 @@ pnpm tauri android build --target aarch64 --apk
 
 Phones only take an update that is signed with the same key. Its place stands in `app/gen/android/keystore.properties` (`storeFile`, `keyAlias`, `password`), which is not part of the repository.
 
-The workflow "Build" on GitHub makes installers for all three systems. It is started by hand. The installers are not signed yet, so Windows and macOS warn at the first start.
+The workflow "Build" on GitHub makes the installers for all systems. Windows and macOS do not know the publisher yet, so they warn at the first start.
+
+For a release, raise the version in `Cargo.toml` and `package.json`, describe it in `CHANGELOG.md` and push a tag such as `v0.4.0`. Everything is built, signed and published, and installed apps update to it.
 
 [How it is built](docs/ARCHITECTURE.md) explains the parts and what protects the data.

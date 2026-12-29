@@ -20,6 +20,7 @@ use tauri_plugin_opener::OpenerExt;
 
 #[cfg(mobile)]
 mod phone;
+mod update;
 
 type Core<'a> = State<'a, Arc<App>>;
 /// Set once the person agreed to end everything that still runs.
@@ -647,6 +648,7 @@ pub fn run() {
                 .build(),
         )
         .plugin(tauri_plugin_drag::init())
+        .plugin(tauri_plugin_updater::Builder::new().build())
         .on_window_event(closing);
     #[cfg(mobile)]
     let b = b.plugin(tauri_plugin_barcode_scanner::init()).plugin(phone::init());
@@ -677,6 +679,8 @@ pub fn run() {
             ));
             a.manage(Leaving::default());
             a.manage(Asked::default());
+            a.manage(update::Waiting::default());
+            a.manage(update::Automatic(AtomicBool::new(false)));
             // The installer does this too. Here it is for the case that another program took the links over.
             #[cfg(any(windows, target_os = "linux"))]
             if !cfg!(debug_assertions)
@@ -782,13 +786,18 @@ pub fn run() {
             pass_make,
             pass_look,
             pass_take,
-            phone
+            phone,
+            update::update_find,
+            update::update_auto,
+            update::update_apply
         ])
         .build(tauri::generate_context!());
     match r {
         Ok(app) => app.run(|h, e| {
             if let tauri::RunEvent::Exit = e {
                 h.state::<Arc<App>>().clean();
+                #[cfg(desktop)]
+                update::at_exit(h);
             }
         }),
         Err(e) => {

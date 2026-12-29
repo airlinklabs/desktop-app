@@ -77,6 +77,7 @@ import { Connect } from './views/connect.tsx'
 import { Devices } from './views/devices.tsx'
 import { Hosts } from './views/hosts.tsx'
 import { Forwards, Keys, Known, Settings, Snippets } from './views/rest.tsx'
+import { UpdateButton, UpdateDialog } from './views/update.tsx'
 
 const icons: Record<Content['type'], ReactNode> = {
   term: <SquareTerminal />,
@@ -243,6 +244,7 @@ export function Shell() {
           onClick={() => palette.set('tab')}
         />
         <span className="flex-1" />
+        <UpdateButton />
         {front && sharable(front.content) && (
           <IconButton
             size="sm"
@@ -308,6 +310,7 @@ export function Shell() {
       <Palette />
       <Connect />
       <Codes />
+      <UpdateDialog />
       <Ghost />
       <Carried />
       <Chooser />

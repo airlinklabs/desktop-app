@@ -1,13 +1,27 @@
 name: Build
-# Started by hand, because three systems take long.
-on: workflow_dispatch
+# By hand it only builds. A tag such as v0.4.0 also publishes a release, and installed apps update to it.
+# A release needs these secrets of the repository, see docs/ARCHITECTURE.md:
+#   UPDATE_KEY, UPDATE_KEY_PASSWORD, ANDROID_KEYSTORE (the file in Base64), ANDROID_KEYSTORE_PASSWORD
+on:
+  workflow_dispatch:
+  push:
+    tags: ["v*"]
 permissions:
   contents: read
+concurrency: { group: "build-${{ github.ref }}" }
 jobs:
   test:
     runs-on: ubuntu-24.04
+    env:
+      READY: ${{ secrets.UPDATE_KEY != '' && secrets.UPDATE_KEY_PASSWORD != '' && secrets.ANDROID_KEYSTORE != '' && secrets.ANDROID_KEYSTORE_PASSWORD != '' }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - if: github.ref_type == 'tag'
+        run: |
+          [[ $READY == true ]] || { echo "::error::Secrets for signing are missing (Settings > Secrets and variables > Actions)."; exit 1; }
+          v=$(jq -r .version package.json)
+          [[ $GITHUB_REF_NAME == "v$v" ]] || { echo "::error::The tag is $GITHUB_REF_NAME, but package.json says $v."; exit 1; }
+          grep -qF "## [$v]" CHANGELOG.md || { echo "::error::CHANGELOG.md has no section [$v]."; exit 1; }
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with: { node-version: 26.15.1, cache: pnpm }
@@ -24,7 +38,7 @@ jobs:
         include:
           - { os: ubuntu-24.04, name: linux }
           - { os: windows-2025, name: windows }
-          - { os: macos-15, name: macos, args: --target universal-apple-darwin }
+          - { os: macos-15, name: macos, args: "--target universal-apple-darwin --bundles app,dmg" }
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -38,13 +52,67 @@ jobs:
         run: sudo apt-get update && sudo apt-get install -y libwebkit2gtk-4.1-dev librsvg2-dev patchelf rpm
       - run: pnpm install --frozen-lockfile
       - run: pnpm tauri build ${{ matrix.args }}
+      - name: Collect
+        shell: bash
+        run: |
+          mkdir out
+          if [[ $RUNNER_OS == macOS ]]; then
+            v=$(node -p 'require("./package.json").version')
+            COPYFILE_DISABLE=1 tar czf "out/Airlink_${v}_universal.app.tar.gz" -C target/universal-apple-darwin/release/bundle/macos Airlink.app
+          fi
+          find target -path '*/release/bundle/*' -type f \( -name '*.deb' -o -name '*.rpm' -o -name '*.AppImage' -o -name '*-setup.exe' -o -name '*.dmg' \) -exec cp {} out/ \;
+          ls -l out
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: airlink-desktop-${{ matrix.name }}
-          if-no-files-found: error
-          path: |
-            target/**/release/bundle/**/*.deb
-            target/**/release/bundle/**/*.rpm
-            target/**/release/bundle/**/*.AppImage
-            target/**/release/bundle/**/*-setup.exe
-            target/**/release/bundle/**/*.dmg
+        with: { name: "airlink-${{ matrix.name }}", path: out, if-no-files-found: error }
+  android:
+    needs: test
+    runs-on: ubuntu-24.04
+    env:
+      KEYSTORE: ${{ secrets.ANDROID_KEYSTORE }}
+      KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with: { node-version: 26.15.1, cache: pnpm }
+      - run: rustup target add aarch64-linux-android
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      - run: pnpm install --frozen-lockfile
+      - if: env.KEYSTORE != ''
+        run: |
+          cd app/gen/android
+          base64 -d <<<"$KEYSTORE" >keystore.jks
+          printf 'storeFile=%s\nkeyAlias=airlink\npassword=%s\n' "$PWD/keystore.jks" "$KEYSTORE_PASSWORD" >keystore.properties
+      - run: |
+          export JAVA_HOME=$JAVA_HOME_21_X64 NDK_HOME=$ANDROID_HOME/ndk/29.0.14206865
+          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-36" "build-tools;36.0.0" "ndk;29.0.14206865" >/dev/null || true
+          [[ -d $NDK_HOME ]]
+          pnpm tauri android build --target aarch64 --apk --ci
+          mkdir out
+          cp app/gen/android/app/build/outputs/apk/universal/release/*.apk "out/Airlink_$(jq -r .version package.json)_arm64.apk"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with: { name: airlink-android, path: out, if-no-files-found: error }
+  publish:
+    needs: [build, android]
+    if: github.ref_type == 'tag'
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with: { node-version: 26.15.1, cache: pnpm }
+      - run: pnpm install --frozen-lockfile
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with: { pattern: "airlink-*", merge-multiple: true, path: release/files }
+      - env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.UPDATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.UPDATE_KEY_PASSWORD }}
+        run: node scripts/release.ts release/files "${GITHUB_REF_NAME#v}"
+      # Apps read the newest release. It only appears when all files are in it.
+      - env: { GH_TOKEN: "${{ github.token }}" }
+        run: |
+          gh release create "$GITHUB_REF_NAME" release/files/* --draft --verify-tag --title "Airlink ${GITHUB_REF_NAME#v}" --notes-file release/notes.md
+          gh release edit "$GITHUB_REF_NAME" --draft=false --latest

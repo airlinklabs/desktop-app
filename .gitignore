@@ -4,3 +4,4 @@
 /app/gen/schemas
 /app/gen/android/keystore.*
 /.dev
+/release

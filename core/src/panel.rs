@@ -220,6 +220,13 @@ pub async fn check(r: Response) -> Result<Response> {
     Err(e)
 }
 
+/// Requests to ordinary websites, with the certificates that the system trusts.
+pub fn web() -> Result<reqwest::ClientBuilder> {
+    Ok(reqwest::Client::builder()
+        .tls_backend_preconfigured(tls(verifier(None)?)?)
+        .connect_timeout(Duration::from_secs(10))
+        .user_agent(concat!("AirlinkDesktop/", env!("CARGO_PKG_VERSION"))))
+}
 impl Client {
     pub fn new(panel: Panel) -> Result<Self> {
         let config =

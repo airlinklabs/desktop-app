@@ -25,6 +25,8 @@ The interface only calls the commands in `app/src/lib.rs` and hears the event `c
 
 **Android.** The core is the same. `phone.rs` and `PhonePlugin.kt` do what needs the system: the key of the vault in the Android Keystore, access to files, sharing a text, and a notice that keeps connections open in the background. There is no local terminal, and files open in other apps.
 
+**Updates.** Apps read `latest.json` of the newest release on GitHub. `scripts/release.ts` writes it and signs every file together with its version, and the app installs nothing without a fitting signature (`app/src/update.rs`, for phones `core/src/update.rs`). Android also checks that the key of the app stays the same. Two keys matter, and neither is in the repository: the update key and the key store of Android. If one is lost, installed apps accept no more updates. The workflow reads them from the secrets `UPDATE_KEY`, `UPDATE_KEY_PASSWORD`, `ANDROID_KEYSTORE` (the file in Base64) and `ANDROID_KEYSTORE_PASSWORD`.
+
 ## What protects the data
 
 | Risk                                       | Protection                                                                                                                                   |
@@ -39,6 +41,7 @@ The interface only calls the commands in `app/src/lib.rs` and hears the event `c
 | Somebody intercepts a shared host          | Without the password, which is told another way, the code can only be guessed at the price of Argon2id                                       |
 | A guest of a terminal sends input          | It is dropped in the core unless the owner allows typing. Closing the pane or one click ends the visit                                       |
 | Somebody in the network listens            | They see that two devices talk, not what. The signal in the local network holds no name and changes                                          |
+| Somebody offers a false or an old update   | Files and versions are signed. The app holds the public key and only takes newer versions                                                    |
 | A program opens a downloaded file          | Files that could run something are never opened by the app                                                                                   |
 
 **Panes.** A tab is a tree of panes with dividers (`ui/src/lib/tabs.ts`), and all steps on it are pure functions. `lib/dock.ts` carries something over the window and decides on which side it goes. Files have their own dragging in `lib/drag.ts`, because they are copied and not opened. `lib/things.tsx` lists all hosts, servers, websites and machines with their icons and ways to open them, for every place that shows them.

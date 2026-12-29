@@ -36,6 +36,11 @@ pub async fn name(_: &Arc<App>) -> String {
     let v = r.ok().and_then(Result::ok).unwrap_or_default();
     v["name"].as_str().unwrap_or("Android").into()
 }
+/// Not for the interface: it could name any file.
+pub async fn install(path: String) -> Result<()> {
+    let f = move || run("install", json!({ "text": path }));
+    tauri::async_runtime::spawn_blocking(f).await.map_err(|e| fail("io", e))?.map(|_| ())
+}
 struct Store;
 impl KeyStore for Store {
     fn get(&self) -> Result<Option<String>> {

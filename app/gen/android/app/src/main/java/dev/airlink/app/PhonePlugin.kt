@@ -145,6 +145,18 @@ class PhonePlugin(private val activity: Activity) : Plugin(activity) {
     null
   }
 
+  /** The system shows what is installed and asks. It refuses a file that is signed with another key. */
+  @Command
+  fun install(invoke: Invoke) = answer(invoke) {
+    val f = File(invoke.parseArgs(Args::class.java).text)
+    val uri = FileProvider.getUriForFile(activity, "${activity.packageName}.fileprovider", f)
+    activity.startActivity(
+      Intent(Intent.ACTION_VIEW).setDataAndType(uri, "application/vnd.android.package-archive")
+        .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+    )
+    null
+  }
+
   /** Back on the first page: out of sight, but what is open stays open. */
   @Command
   fun home(invoke: Invoke) = answer(invoke) {

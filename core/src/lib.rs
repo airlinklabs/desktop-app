@@ -15,5 +15,6 @@ pub mod ssh;
 pub mod sync;
 pub mod term;
 pub mod transfer;
+pub mod update;
 pub mod util;
 pub mod vault;

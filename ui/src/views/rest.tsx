@@ -38,6 +38,7 @@ import {
   useAction,
 } from '../panel/ui/core.tsx'
 import { typing } from '../panes/term.tsx'
+import { Updates } from './update.tsx'
 
 const drop = async (kind: string, id: string, name: string, body: string) => {
   const ok = await confirm({ title: t('Delete {name}?', { name }), body, action: t('Delete'), danger: true })
@@ -662,7 +663,7 @@ export function Settings() {
             )}
           </div>
         </Panel>
-        <p className="text-sm text-dim">Airlink {sys.version}</p>
+        <Updates version={sys.version} />
       </div>
       {password === 'set' && (
         <Dialog
