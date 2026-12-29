@@ -71,7 +71,7 @@
  "Close {name} without saving?": "Close {name} without saving?",
  "Comfortable": "Comfortable",
  "Command": "Command",
- "Commands you need often. Ctrl+K inserts them into the open terminal.": "Commands you need often. Ctrl+K inserts them into the open terminal.",
+ "Commands you need often. {key} runs them in the open terminal.": "Commands you need often. {key} runs them in the open terminal.",
  "Compact": "Compact",
  "Computer": "Computer",
  "Confirm that it is you to continue.": "Confirm that it is you to continue.",

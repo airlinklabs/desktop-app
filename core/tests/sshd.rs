@@ -69,6 +69,8 @@ fn sshd(dir: &Path, name: &str, port: u16, allowed: &str) -> Sshd {
 struct Setup {
     app: Arc<App>,
     asked: Arc<Mutex<Vec<Kind>>>,
+    /// What to do with files that exist already
+    choice: Arc<Mutex<String>>,
     dir: tempfile::TempDir,
     server: Sshd,
     host: String,
@@ -83,11 +85,12 @@ async fn setup() -> Option<Setup> {
     let dir = tempfile::tempdir().unwrap();
     let asked: Arc<Mutex<Vec<Kind>>> = Arc::default();
     let app: Arc<Mutex<Option<Arc<App>>>> = Arc::default();
-    let (a2, k2) = (app.clone(), asked.clone());
+    let choice = Arc::new(Mutex::new("replace".to_owned()));
+    let (a2, k2, c2) = (app.clone(), asked.clone(), choice.clone());
     let emit = Arc::new(move |e: Event| {
         if let Event::Question(q) = e {
             k2.lock().unwrap().push(q.kind);
-            let yes = Some(Answer { values: vec!["replace".into()], remember: false });
+            let yes = Some(Answer { values: vec![c2.lock().unwrap().clone()], remember: false });
             let answer = if matches!(q.kind, Kind::HostNew | Kind::Conflict) { yes } else { None };
             a2.lock().unwrap().as_ref().unwrap().asker.answer(&q.id, answer);
         }
@@ -99,7 +102,7 @@ async fn setup() -> Option<Setup> {
     let (key, public) = x.vault.read(|d| (d.keys[0].id.clone(), d.keys[0].public.clone())).unwrap();
     let server = sshd(dir.path(), "one", free_port(), &public);
     let host = x.save_host(input("one", server.1, Some(key), None)).await.unwrap();
-    Some(Setup { app: x, asked, dir, server, host, public })
+    Some(Setup { app: x, asked, choice, dir, server, host, public })
 }
 fn input(name: &str, port: u16, key: Option<String>, jump: Option<String>) -> HostInput {
     let user = String::from_utf8(Command::new("id").arg("-un").output().unwrap().stdout).unwrap();
@@ -230,6 +233,39 @@ async fn files_and_transfers() {
             std::fs::read_dir(p(&format!("{dir}/src"))).unwrap().map(|e| e.unwrap().file_name()).collect();
         assert_eq!(rest.len(), 3, "{rest:?}");
     }
+    // Moving onto the same names asks, joins folders, and keeps what is left out.
+    std::fs::create_dir_all(p("m/to/d")).unwrap();
+    std::fs::create_dir_all(p("m/d")).unwrap();
+    for (f, x) in
+        [("m/a", "new"), ("m/to/a", "old"), ("m/d/x", "x"), ("m/d/y", "y"), ("m/to/d/x", "old"), ("m/b", "b")]
+    {
+        std::fs::write(p(f), x).unwrap();
+    }
+    let shift = async |choice: &str| {
+        *s.choice.lock().unwrap() = choice.into();
+        let r = airlink_desktop_core::transfer::Request {
+            from: (there.clone(), fs.clone()),
+            paths: vec![p("m/a"), p("m/d"), p("m/b")],
+            to: (there.clone(), fs.clone()),
+            dir: p("m/to"),
+            cut: true,
+            quiet: false,
+        };
+        s.app.transfers.start(r).1.await.unwrap()
+    };
+    let v = shift("skip").await;
+    assert_eq!((v.state, v.skipped), (State::Done, 2), "{v:?}");
+    let text = |f: &str| std::fs::read_to_string(p(f)).unwrap_or_default();
+    assert_eq!(
+        [text("m/a"), text("m/to/a"), text("m/to/b"), text("m/to/d/y"), text("m/d/x")],
+        ["new", "old", "b", "y", "x"]
+    );
+    std::fs::write(p("m/b"), "b2").unwrap();
+    let v = shift("replace").await;
+    assert_eq!((v.state, v.skipped, v.files_done), (State::Done, 0, 3), "{v:?}");
+    assert_eq!([text("m/to/a"), text("m/to/b"), text("m/to/d/x")], ["new", "b2", "x"]);
+    let names = |d: &str| std::fs::read_dir(p(d)).unwrap().count();
+    assert_eq!((names("m"), names("m/to"), names("m/to/d")), (1, 3, 2));
     // Links
     let l = fs.list(&p("src")).await.unwrap();
     assert!(l.iter().any(|e| e.name == "loop" && e.dir));

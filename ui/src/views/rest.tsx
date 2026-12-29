@@ -398,7 +398,9 @@ export function Snippets() {
     <>
       <PageHeader
         title={t('Snippets')}
-        description={t('Commands you need often. Ctrl+K inserts them into the open terminal.')}
+        description={t('Commands you need often. {key} runs them in the open terminal.', {
+          key: navigator.platform.startsWith('Mac') ? '⌘K' : 'Ctrl+Shift+K',
+        })}
         actions={
           <Button
             variant="primary"

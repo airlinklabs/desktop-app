@@ -71,7 +71,7 @@
  "Close {name} without saving?": "{name} ohne Speichern schließen?",
  "Comfortable": "Großzügig",
  "Command": "Befehl",
- "Commands you need often. Ctrl+K inserts them into the open terminal.": "Befehle, die du oft brauchst. Strg+K fügt sie ins offene Terminal ein.",
+ "Commands you need often. {key} runs them in the open terminal.": "Befehle, die du oft brauchst. {key} führt sie im offenen Terminal aus.",
  "Compact": "Kompakt",
  "Computer": "Computer",
  "Confirm that it is you to continue.": "Bestätige, dass du es bist, um fortzufahren.",

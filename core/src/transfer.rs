@@ -2,7 +2,7 @@
 
 use crate::ask::{Asker, Event, Kind as Ask};
 use crate::error::{Error, Result, err};
-use crate::files::{Body, Entry, Fs, Kind, Meta, Place, Progress};
+use crate::files::{Body, Entry, Fs, Kind, Meta, Place, Progress, part};
 use crate::util::{base, id, join, local_name, lock, now, parent};
 use futures_util::StreamExt;
 use serde::Serialize;
@@ -206,29 +206,45 @@ impl Transfers {
         if r.paths.iter().any(inside) {
             return Err(err("into_itself"));
         }
-        // Within one place a move is only a new name.
-        if same && r.cut {
-            for p in r.paths.iter().filter(|p| parent(p) != r.dir.trim_end_matches('/')) {
+        // Within one place a move is only a new name. What meets the same name there goes the long way below.
+        let shift = same && r.cut;
+        let rest: Vec<String>;
+        let paths = if shift {
+            let there: HashSet<String> = to.list(&r.dir).await?.into_iter().map(|e| e.name).collect();
+            let (meet, free): (Vec<_>, Vec<_>) = r
+                .paths
+                .iter()
+                .filter(|p| parent(p) != r.dir.trim_end_matches('/'))
+                .cloned()
+                .partition(|p| there.contains(base(p)));
+            for p in free {
                 if stop.is_cancelled() {
                     return Err(err("cancelled"));
                 }
-                let target = join(&r.dir, base(p));
-                match from.rename(p, &target).await {
+                let target = join(&r.dir, base(&p));
+                match from.rename(&p, &target).await {
                     Ok(()) => {
                         let mut v = lock(view);
                         v.files += 1;
                         v.files_done += 1;
                         v.results.push(target);
                     }
-                    Err(error) => lock(view).problems.push(Problem { path: p.clone(), error }),
+                    Err(error) => lock(view).problems.push(Problem { path: p, error }),
                 }
             }
-            return Ok(());
-        }
+            if meet.is_empty() {
+                return Ok(());
+            }
+            rest = meet;
+            &rest
+        } else {
+            &r.paths
+        };
+        let moved = lock(view).files_done;
         let mut plan = Plan::default();
         tokio::select! {
             () = stop.cancelled() => return Err(err("cancelled")),
-            x = self.scan(r, view, &mut plan) => x?,
+            x = self.scan(r, paths, view, &mut plan) => x?,
         }
         let answer = tokio::select! {
             () = stop.cancelled() => return Err(err("cancelled")),
@@ -237,7 +253,7 @@ impl Transfers {
         {
             let mut v = lock(view);
             v.state = State::Running;
-            v.files = plan.files.len() as u64;
+            v.files = moved + plan.files.len() as u64;
             v.bytes = plan.files.iter().map(|f| f.entry.size).sum();
             v.skipped += answer;
         }
@@ -254,7 +270,16 @@ impl Transfers {
                 }
                 let Ok(_slot) = self.slots.acquire().await else { return };
                 let mine = Arc::new(AtomicU64::new(0));
-                match copy(from, to, &f, stop, done, &mine).await {
+                let work = async {
+                    if shift {
+                        replace(from, &f).await?;
+                        done.fetch_add(f.entry.size, Ordering::Relaxed);
+                        Ok(())
+                    } else {
+                        copy(from, to, &f, stop, done, &mine).await
+                    }
+                };
+                match work.await {
                     Ok(()) => {
                         let mut v = lock(view);
                         v.files_done += 1;
@@ -283,15 +308,31 @@ impl Transfers {
             v.problems.is_empty() && v.skipped == 0
         };
         if r.cut && clean {
-            from.remove(&r.paths).await?;
+            // Files that only got a new name are gone already.
+            let mut left = vec![];
+            for p in paths {
+                match from.stat(p).await {
+                    Err(e) if shift && e.is("file_not_found") => {}
+                    _ => left.push(p.clone()),
+                }
+            }
+            if !left.is_empty() {
+                from.remove(&left).await?;
+            }
         }
         Ok(())
     }
-    async fn scan(&self, r: &Request, view: &Arc<Mutex<View>>, plan: &mut Plan) -> Result<()> {
+    async fn scan(
+        &self,
+        r: &Request,
+        paths: &[String],
+        view: &Arc<Mutex<View>>,
+        plan: &mut Plan,
+    ) -> Result<()> {
         let from = &r.from.1;
         let here = r.to.1.local();
         let mut todo = VecDeque::new();
-        for p in &r.paths {
+        for p in paths {
             let e = from.stat(p).await?;
             todo.push_back((p.clone(), join(&r.dir, base(p)), e, 0));
         }
@@ -394,6 +435,22 @@ impl Transfers {
             _ => Err(err("cancelled")),
         }
     }
+}
+/// Moves a file within one place. An older one steps aside first and comes back when that fails.
+async fn replace(fs: &Fs, f: &Item) -> Result<()> {
+    match fs.stat(&f.to).await {
+        Err(e) if e.is("file_not_found") => return fs.rename(&f.from, &f.to).await,
+        Err(e) => return Err(e),
+        Ok(e) if e.dir => return Err(err("file_exists")),
+        Ok(_) => {}
+    }
+    let aside = part(&f.to);
+    fs.rename(&f.to, &aside).await?;
+    if let Err(e) = fs.rename(&f.from, &f.to).await {
+        let _ = fs.rename(&aside, &f.to).await;
+        return Err(e);
+    }
+    fs.remove(&[aside]).await.map(|_| ())
 }
 /// The folder of a target, spelled as in the request.
 fn folder<'a>(path: &'a str, root: &'a str) -> &'a str {

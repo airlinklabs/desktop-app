@@ -474,6 +474,13 @@ export function FilesPane({ pane, active, visible }: { pane: Pane; active: boole
     })
   }
 
+  // What was clicked to get here may be gone, and the keys have to keep working.
+  useEffect(() => {
+    const now = document.activeElement
+    if (now === document.body || (root.current?.contains(now) && now?.tagName !== 'INPUT'))
+      scroll.current?.focus()
+  }, [path, found])
+
   const here = useDrop({ into: () => (path ? { place, dir: path } : null) })
   const one = picked.length === 1 ? picked[0]! : null
   const files = picked.length > 0
@@ -535,8 +542,8 @@ export function FilesPane({ pane, active, visible }: { pane: Pane; active: boole
           onClick: () => openPane({ type: 'term', target: place }, placeName(place), true),
         },
       ]
-  const wide = width > 560
-  const cols = wide ? 'minmax(0,1fr) 92px 150px 96px' : 'minmax(0,1fr) 80px'
+  const wide = width > 640
+  const cols = wide ? 'minmax(0,1fr) 92px 142px 124px' : 'minmax(0,1fr) 80px'
   const head = (by: SortBy, label: string, className?: string) => (
     <button
       type="button"
@@ -619,17 +626,12 @@ export function FilesPane({ pane, active, visible }: { pane: Pane; active: boole
           ) : (
             <nav
               aria-label={t('Path')}
-              className="mx-1 flex h-8 min-w-0 flex-1 cursor-text items-center overflow-hidden rounded-md border border-edge bg-field px-1"
+              className="mx-1 flex h-8 min-w-0 flex-1 cursor-text items-center justify-end overflow-hidden rounded-md border border-edge bg-field px-1"
               onClick={(e) => e.target === e.currentTarget && setAddress(path)}
             >
-              <Crumb
-                name={placeName(place)}
-                place={place}
-                path="/"
-                go={() => goTo(path.startsWith('/') || isRoot(path) || place.kind !== 'local' ? '/' : '/')}
-              />
+              <Crumb name={placeName(place)} place={place} path="/" go={() => goTo('/')} />
               {crumbs(path)
-                .slice(-4)
+                .slice(-8)
                 .map((c) => (
                   <Crumb
                     key={c.path}
@@ -863,7 +865,7 @@ function Crumb({
       <button
         ref={ref}
         type="button"
-        className="min-w-6 truncate rounded px-1.5 py-0.5 text-sm hover:bg-raise"
+        className="max-w-48 flex-none truncate rounded px-1.5 py-0.5 text-sm last:me-auto hover:bg-raise"
         onClick={go}
       >
         {name}
