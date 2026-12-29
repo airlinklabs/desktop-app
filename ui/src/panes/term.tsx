@@ -303,6 +303,8 @@ export function TermPane({ pane, active, visible }: { pane: Pane; active: boolea
             }}
             onKeyDown={(e) => {
               if (e.key === 'Escape') {
+                // Otherwise the terminal, which has the focus next, sends it to the shell.
+                e.preventDefault()
                 setQuery(null)
                 search('')
                 term.current?.focus()
