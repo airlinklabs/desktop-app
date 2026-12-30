@@ -17,6 +17,7 @@ import { useDrop } from '../lib/drag.ts'
 import { call, codeOf, type Host, type HostInput, type Panel, type Vm } from '../lib/ipc.ts'
 import { connecting } from '../lib/links.ts'
 import { inPanel, localShell, machine, screen, serial, shell } from '../lib/open.ts'
+import { goPage } from '../lib/page.ts'
 import { isPhone, useNarrow } from '../lib/phone.ts'
 import { stateOf } from '../lib/state.ts'
 import { tabs } from '../lib/tabs.ts'
@@ -134,6 +135,10 @@ export function Hosts() {
     shell(saved.get().hosts.find((h) => h.id === id)!)
   }
   const empty = !s.hosts.some((h) => !h.link) && !s.panels.length
+  const [sources, setSources] = useState<{ openssh: boolean; termius: boolean } | null>(null)
+  useEffect(() => {
+    if (empty && !isPhone) void call<typeof sources>('import_sources').then(setSources)
+  }, [empty])
   return (
     <>
       <PageHeader
@@ -195,15 +200,33 @@ export function Hosts() {
         </div>
       )}
       {empty ? (
-        <EmptyState
-          title={t('Nothing here yet')}
-          hint={t('Add an SSH host, or connect an Airlink panel to reach everything there.')}
-          action={
-            <Button variant="primary" onClick={() => setEdit({})}>
-              {t('Add')}
-            </Button>
-          }
-        />
+        <div className="grid gap-5">
+          {sources && (sources.openssh || sources.termius) && (
+            <Note
+              title={t('You already have hosts on this computer')}
+              actions={
+                <Button size="sm" onClick={() => goPage('settings')}>
+                  {t('Import them')}
+                </Button>
+              }
+            >
+              {sources.openssh && sources.termius
+                ? t('Hosts from OpenSSH and Termius can be brought in from Settings.')
+                : sources.termius
+                  ? t('Hosts from Termius can be brought in from Settings.')
+                  : t('Hosts from OpenSSH can be brought in from Settings.')}
+            </Note>
+          )}
+          <EmptyState
+            title={t('Nothing here yet')}
+            hint={t('Add an SSH host, or connect an Airlink panel to reach everything there.')}
+            action={
+              <Button variant="primary" onClick={() => setEdit({})}>
+                {t('Add')}
+              </Button>
+            }
+          />
+        </div>
       ) : (
         <div className="grid gap-7">
           {favorites.length > 0 && <Group title={t('Favorites')}>{cards(favorites)}</Group>}

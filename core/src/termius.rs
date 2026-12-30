@@ -35,6 +35,11 @@ fn app_dirs() -> Vec<PathBuf> {
     out.into_iter().filter(|p| p.is_dir()).collect()
 }
 
+/// Whether a Termius installation is on this computer, to suggest the import.
+pub fn present() -> bool {
+    !app_dirs().is_empty()
+}
+
 /// The LevelDB folder of the IndexedDB inside a Termius data folder, if there is one.
 fn leveldb_dir(app: &Path) -> Option<PathBuf> {
     let idb = app.join("IndexedDB");

@@ -360,6 +360,16 @@ impl App {
         })
     }
     /// Takes over hosts and unencrypted keys of OpenSSH. Returns how many hosts are new.
+    /// Whether there are hosts to import from this computer, to suggest it on a fresh install. Not on phones.
+    #[cfg(not(target_os = "android"))]
+    pub fn import_sources(&self) -> (bool, bool) {
+        let openssh = self.ssh.home.as_ref().is_some_and(|d| {
+            std::fs::read_to_string(d.join("config"))
+                .map(|t| !config::parse(&t, "").is_empty())
+                .unwrap_or(false)
+        });
+        (openssh, crate::termius::present())
+    }
     pub fn import_openssh(&self) -> Result<usize> {
         let dir = self.ssh.home.clone().ok_or_else(|| err("file_not_found"))?;
         let text = std::fs::read_to_string(dir.join("config"))?;

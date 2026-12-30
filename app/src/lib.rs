@@ -216,6 +216,18 @@ async fn termius_scan() -> Result<Value> {
 async fn termius_scan() -> Result<Value> {
     Ok(serde_json::json!({ "found": false }))
 }
+/// Whether this computer has hosts to import, to suggest it on a fresh install.
+#[cfg(not(target_os = "android"))]
+#[tauri::command]
+fn import_sources(app: Core<'_>) -> Value {
+    let (openssh, termius) = app.import_sources();
+    json!({ "openssh": openssh, "termius": termius })
+}
+#[cfg(target_os = "android")]
+#[tauri::command]
+fn import_sources() -> Value {
+    json!({ "openssh": false, "termius": false })
+}
 /// The link that is being dragged over the window, on systems that only tell its place.
 #[tauri::command]
 fn dragged() -> Option<String> {
@@ -756,6 +768,7 @@ pub fn run() {
             picture,
             mc,
             termius_scan,
+            import_sources,
             dragged,
             edit_file,
             editors,
