@@ -1,13 +1,19 @@
 import {
+  Check,
+  ChevronRight,
   ExternalLink,
   Folder,
   FolderInput,
+  Import,
+  KeySquare,
   MonitorPlay,
   Play,
   Plus,
+  QrCode,
   RotateCw,
   Search,
   Share2,
+  ShieldCheck,
   Square,
   SquareCode,
   SquareTerminal,
@@ -21,7 +27,7 @@ import { change, hostName, loadPanel, overviews, saved } from '../lib/core.ts'
 import { carry } from '../lib/dock.ts'
 import { useDrop } from '../lib/drag.ts'
 import { call, codeOf, type Host, type HostInput, type Panel, type Vm } from '../lib/ipc.ts'
-import { connecting } from '../lib/links.ts'
+import { code, connecting } from '../lib/links.ts'
 import { inPanel, localShell, machine, screen, serial, shell, vmShell } from '../lib/open.ts'
 import { goPage } from '../lib/page.ts'
 import { isPhone, useNarrow } from '../lib/phone.ts'
@@ -54,9 +60,11 @@ import {
   Select,
   Skeleton,
   Textarea,
+  toastError,
 } from '../panel/ui/core.tsx'
 import { Power, powerAll, powerItems } from '../panes/console.tsx'
-import { sharing } from './codes.tsx'
+import { scan, sharing } from './codes.tsx'
+import { importSsh } from './import.ts'
 
 const asInput = (h?: Partial<Host>): HostInput => ({
   id: h?.id ?? null,
@@ -205,6 +213,7 @@ export function Hosts() {
   const empty = !s.hosts.some((h) => !h.link) && !s.panels.length
   const [openssh, setOpenssh] = useState(false)
   useEffect(() => {
+    if (empty) setLocal({ setup: true })
     if (empty && !isPhone) void call<boolean>('openssh_there').then(setOpenssh, () => {})
   }, [empty])
   return (
@@ -267,30 +276,8 @@ export function Hosts() {
           />
         </div>
       )}
-      {empty ? (
-        <div className="grid gap-5">
-          {openssh && (
-            <Note
-              title={t('You already have hosts on this computer')}
-              actions={
-                <Button size="sm" onClick={() => goPage('settings')}>
-                  {t('Import them')}
-                </Button>
-              }
-            >
-              {t('Hosts from OpenSSH can be brought in from Settings.')}
-            </Note>
-          )}
-          <EmptyState
-            title={t('Nothing here yet')}
-            hint={t('Add an SSH host, or connect an Airlink panel to reach everything there.')}
-            action={
-              <Button variant="primary" onClick={() => setEdit({})}>
-                {t('Add')}
-              </Button>
-            }
-          />
-        </div>
+      {empty || l.setup ? (
+        <Welcome add={() => setEdit({})} openssh={openssh} empty={empty} />
       ) : (
         <div ref={area} className={clsx('grid gap-7', some && 'pb-20')}>
           <Frame area={area} selected={picked} select={setPicked} />
@@ -344,6 +331,93 @@ export function Hosts() {
         />
       )}
     </>
+  )
+}
+/** The first start: every way to get something in here, so nobody has to look for it in the settings. */
+function Welcome({ add, openssh, empty }: { add: () => void; openssh: boolean; empty: boolean }) {
+  const s = saved.use()
+  const ways = [
+    {
+      icon: <Logo className="h-4" />,
+      title: t('Connect an Airlink panel'),
+      hint: t('Shows all servers, websites and virtual machines of your account here.'),
+      run: () => connecting.set({}),
+      done: s.panels.length > 0,
+    },
+    {
+      icon: <SquareTerminal />,
+      title: t('Add an SSH host'),
+      hint: t('With an address, a user and a password or key.'),
+      run: add,
+      done: s.hosts.some((h) => !h.link),
+    },
+    openssh && {
+      icon: <Import />,
+      title: t('Import from OpenSSH'),
+      hint: t('Reads your ~/.ssh/config.'),
+      run: importSsh,
+    },
+    isPhone && {
+      icon: <QrCode />,
+      title: t('Scan a QR code'),
+      hint: t('From your computer, or from somebody who shares with you.'),
+      run: scan,
+    },
+    {
+      icon: <KeySquare />,
+      title: t('Enter a code'),
+      hint: t('Connects another device of yours, or opens what somebody shares with you.'),
+      run: () => code.set(''),
+      done: s.devices.length > 0,
+    },
+    {
+      icon: <ShieldCheck />,
+      title: t('Set a master password'),
+      hint: t('Optional. The app then asks for it at every start.'),
+      run: () => goPage('settings'),
+      done: s.masterPassword,
+    },
+  ].filter((x) => !!x)
+  return (
+    <section className="mx-auto grid max-w-2xl gap-5 py-6">
+      <div>
+        <h2 className="text-lg font-semibold">{t('Welcome to Airlink')}</h2>
+        <p className="text-dim">
+          {t('How do you want to start? Do as much as you like, the rest is in the settings later.')}
+        </p>
+      </div>
+      <div className="panel rows overflow-hidden">
+        {ways.map((w) => (
+          <button
+            key={w.title}
+            type="button"
+            className="flex w-full items-center gap-4 px-5 py-4 text-start hover:bg-raise"
+            onClick={() => void Promise.resolve(w.run()).catch(toastError)}
+          >
+            <span className="grid size-10 flex-none place-items-center rounded-lg bg-raise [&>svg]:size-5">
+              {w.icon}
+            </span>
+            <span className="min-w-0 flex-1">
+              <span className="block font-medium">{w.title}</span>
+              <span className="block text-sm text-dim">{w.hint}</span>
+            </span>
+            {'done' in w && w.done ? (
+              <Check aria-label={t('Done')} className="size-5 flex-none text-ok" />
+            ) : (
+              <ChevronRight className="size-4 flex-none text-dim rtl:rotate-180" />
+            )}
+          </button>
+        ))}
+      </div>
+      <Button
+        variant="primary"
+        className="justify-self-end"
+        disabled={empty}
+        onClick={() => setLocal({ setup: false })}
+      >
+        {t('Get started')}
+      </Button>
+    </section>
   )
 }
 export const Group = ({ title, children }: { title: string; children: React.ReactNode }) => (

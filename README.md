@@ -13,7 +13,7 @@ SSH, files, port forwarding and the consoles of [Airlink](https://github.com/pik
 - **All devices the same:** scan a QR code with the phone, and hosts, keys, snippets and panels stay in step on every device. From device to device, encrypted and without an account
 - **Share a terminal:** give somebody a code, and they see your SSH session, local terminal or server console. You decide whether they may type, and end it with one click. They never get your login
 - **Share a host:** an encrypted code with a password adds a host with its login to somebody else's app
-- **Up to date:** new versions are loaded in the background and installed when you close the app. A phone asks first
+- **Up to date:** new versions are loaded in the background and installed when you quit the app. A phone asks first
 - **Encrypted:** hosts, passwords and keys lie in a vault. Its key is kept by the system, or by a master password
 - English and German, light and dark
 

@@ -13,6 +13,14 @@ export interface Local {
   editor: string
   /** Load and install new versions without being asked */
   updates: boolean
+  /** Closing the window leaves the app running in the tray */
+  tray: boolean
+  /** The person was told once that the app goes on */
+  toldTray: boolean
+  /** The first start is not finished, so its steps stay until the person goes on */
+  setup: boolean
+  /** A remark when Termius is opened */
+  nudge: boolean
   /** The folder a panel's server, website or machine is filed under, by `panelId:thingKey`. Empty is none. */
   folders: Record<string, string>
 }
@@ -27,6 +35,10 @@ const defaults: Local = {
   places: true,
   editor: '',
   updates: true,
+  tray: true,
+  toldTray: false,
+  nudge: true,
+  setup: false,
   folders: {},
 }
 const read = (): Local => {

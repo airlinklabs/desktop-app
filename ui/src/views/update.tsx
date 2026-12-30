@@ -56,7 +56,7 @@ export function Updates({ version }: { version: string }) {
         hint={
           isPhone
             ? t('The app tells you about new versions. Android asks before they are installed.')
-            : t('New versions are loaded in the background and installed when you close the app.')
+            : t('New versions are loaded in the background and installed when you quit the app.')
         }
         checked={updates}
         onChange={(on) => {

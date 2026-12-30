@@ -20,6 +20,8 @@ use tauri_plugin_opener::OpenerExt;
 
 #[cfg(mobile)]
 mod phone;
+#[cfg(desktop)]
+mod tray;
 mod update;
 
 type Core<'a> = State<'a, Arc<App>>;
@@ -588,6 +590,20 @@ async fn read_picked(path: String) -> Result<String> {
 }
 
 // ── Window ────────────────────────────────────────────────────────────────────
+/// A message of the system, for when the window is not visible.
+#[tauri::command]
+fn notify(handle: AppHandle, title: String, body: String) -> Result<()> {
+    #[cfg(desktop)]
+    {
+        use tauri_plugin_notification::NotificationExt;
+        handle.notification().builder().title(title).body(body).show().map_err(|e| fail("io", e))
+    }
+    #[cfg(mobile)]
+    {
+        let _ = (handle, title, body);
+        Err(err("unsupported"))
+    }
+}
 #[tauri::command]
 fn stay(asked: State<'_, Asked>) {
     asked.0.store(false, Ordering::Relaxed);
@@ -641,18 +657,31 @@ fn drops(w: &WebviewWindow) {
 #[cfg(desktop)]
 fn closing(w: &tauri::Window, e: &tauri::WindowEvent) {
     let tauri::WindowEvent::CloseRequested { api, .. } = e else { return };
-    let app = w.state::<Arc<App>>();
     if w.state::<Leaving>().0.load(Ordering::Relaxed) {
         return;
     }
-    let (transfers, sessions) = (app.transfers.active(), app.sessions.count());
-    if transfers + sessions == 0 || w.state::<Asked>().0.swap(true, Ordering::Relaxed) {
+    if w.state::<tray::Tray>().on.load(Ordering::Relaxed) {
+        api.prevent_close();
+        let _ = w.hide();
+        let _ = w.emit_to("main", "hidden", ());
         return;
     }
-    // The interface asks, and then calls `quit` or `stay`.
-    api.prevent_close();
+    if let Some(w) = w.get_webview_window("main")
+        && sessions_or_transfers(&w)
+    {
+        api.prevent_close();
+    }
+}
+/// Whether something still runs. Then the interface asks, and calls `quit` or `stay`.
+#[cfg(desktop)]
+fn sessions_or_transfers(w: &WebviewWindow) -> bool {
+    let app = w.state::<Arc<App>>();
+    let (transfers, sessions) = (app.transfers.active(), app.sessions.count());
+    if transfers + sessions == 0 || w.state::<Asked>().0.swap(true, Ordering::Relaxed) {
+        return false;
+    }
     let busy = json!({ "transfers": transfers, "sessions": sessions });
-    let _ = w.emit_to("main", "closing", busy);
+    w.emit_to("main", "closing", busy).is_ok()
 }
 /// The window only ever shows the app itself. Without this, a link that is dropped on it would load that page.
 fn stays<R: tauri::Runtime>() -> tauri::plugin::TauriPlugin<R> {
@@ -689,6 +718,7 @@ pub fn run() {
                 .build(),
         )
         .plugin(tauri_plugin_drag::init())
+        .plugin(tauri_plugin_notification::init())
         .plugin(tauri_plugin_updater::Builder::new().build())
         .on_window_event(closing);
     #[cfg(mobile)]
@@ -719,6 +749,8 @@ pub fn run() {
                 }),
             ));
             a.manage(Leaving::default());
+            #[cfg(desktop)]
+            a.manage(tray::Tray::default());
             a.manage(Asked::default());
             a.manage(update::Waiting::default());
             a.manage(update::Automatic(AtomicBool::new(false)));
@@ -814,6 +846,11 @@ pub fn run() {
             open_url,
             read_picked,
             stay,
+            notify,
+            #[cfg(desktop)]
+            tray::tray,
+            #[cfg(desktop)]
+            tray::watch_termius,
             front,
             quit,
             devices,
@@ -839,6 +876,11 @@ pub fn run() {
         .build(tauri::generate_context!());
     match r {
         Ok(app) => app.run(|h, e| {
+            // The symbol in the dock was clicked while the window is hidden.
+            #[cfg(target_os = "macos")]
+            if let tauri::RunEvent::Reopen { .. } = e {
+                front(h.clone());
+            }
             if let tauri::RunEvent::Exit = e {
                 h.state::<Arc<App>>().clean();
                 #[cfg(desktop)]

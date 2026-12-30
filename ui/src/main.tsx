@@ -8,6 +8,7 @@ import { codes } from './lib/errors.ts'
 import { call, type Status } from './lib/ipc.ts'
 import { carryLink } from './lib/links.ts'
 import { listenShares } from './lib/share.ts'
+import { applyTray, listenTray } from './lib/tray.ts'
 import { watchUpdates } from './lib/update.ts'
 import { addTexts } from './panel/lib/errors.ts'
 import { pickLocale, setLocale, t, useLocale } from './panel/lib/i18n.ts'
@@ -150,6 +151,7 @@ function App() {
   useEffect(() => {
     void start()
   }, [])
+  useEffect(applyTray, [locale])
   // Terminals must survive a change of the language, so only the rest is drawn again.
   return (
     <div className="h-full" data-locale={locale}>
@@ -168,6 +170,7 @@ window.open = ((url?: string | URL) => {
 }) as typeof window.open
 listen()
 listenShares()
+listenTray()
 watchUpdates()
 receive(carryLink)
 await setLocale(pickLocale(localStorage.getItem('airlink.locale')))

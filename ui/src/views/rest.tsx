@@ -9,6 +9,7 @@ import { base } from '../lib/path.ts'
 import { isPhone, useNarrow } from '../lib/phone.ts'
 import { setLocal, useLocal } from '../lib/prefs.ts'
 import { tabs } from '../lib/tabs.ts'
+import { applyTray } from '../lib/tray.ts'
 import { date } from '../panel/lib/format.ts'
 import { getLocale, languages, setLocale, t } from '../panel/lib/i18n.ts'
 import { setPrefs, usePrefs } from '../panel/lib/prefs.ts'
@@ -39,6 +40,7 @@ import {
 } from '../panel/ui/core.tsx'
 import { typing } from '../panes/term.tsx'
 import { scan } from './codes.tsx'
+import { importSsh } from './import.ts'
 import { Row, Section, SwitchRow } from './rows.tsx'
 import { Updates } from './update.tsx'
 
@@ -563,14 +565,7 @@ function EditorSelect() {
   )
 }
 function OpenSshButton() {
-  const act = useAction(async () => {
-    const n = await change<number>('openssh_import', {})
-    toast(
-      n
-        ? t('{n, plural, one {# host} other {# hosts}} imported', { n })
-        : t('There is nothing new to import.'),
-    )
-  })
+  const act = useAction(importSsh)
   return (
     <Button busy={act.busy} onClick={() => act.run()}>
       {t('Import')}
@@ -625,6 +620,28 @@ export function Settings() {
             />
           </Row>
         </Section>
+        {!isPhone && (
+          <Section title={t('Background')}>
+            <SwitchRow
+              label={t('Keep running when closed')}
+              hint={t('Connections stay open, and the app waits in the tray.')}
+              checked={l.tray}
+              onChange={(tray) => {
+                setLocal({ tray })
+                applyTray()
+              }}
+            />
+            <SwitchRow
+              label={t('Comment on Termius')}
+              hint={t('A message with sound when you open Termius on this computer.')}
+              checked={l.nudge}
+              onChange={(nudge) => {
+                setLocal({ nudge })
+                applyTray()
+              }}
+            />
+          </Section>
+        )}
         <Section title={t('Terminal')}>
           <Row label={t('Text size')}>
             <Input

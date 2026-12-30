@@ -5,6 +5,9 @@
 - Drag a server, website, machine or host out of the window onto the desktop. It becomes a shortcut that opens it in the app
 - Select several at once by dragging a frame over them, like on a desktop. Ctrl adds more, Ctrl+A takes all. Then open, start, restart, stop, move or delete them together
 - A file that you open from the panel appears in the default program for its type, and not always in the text editor. Scripts and programs still open as text and are never run
+- Closing the window leaves the app running in the tray, so connections stay open. Settings can turn this off
+- The first start offers every way to begin: connect a panel, add a host, import from OpenSSH or enter a code
+- The app has an opinion when you open Termius. Settings can silence it
 - Settings are sorted into sections, with every option in a row of its own
 - The window no longer turns black after something is opened with the plus button. An error in one tab now stays in that tab
 - Letters in terminals are no longer broken after switching tabs, and a terminal is not black for a moment when many are open
