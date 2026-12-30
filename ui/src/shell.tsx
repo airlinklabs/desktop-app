@@ -7,6 +7,7 @@ import {
   Ellipsis,
   FileText,
   Folder,
+  Gamepad2,
   Settings as Gear,
   KeyRound,
   MonitorPlay,
@@ -26,6 +27,7 @@ import { carried, carry, choice, type Hit, preview, setPartner } from './lib/doc
 import { ghost, useDrop } from './lib/drag.ts'
 import { call, onClosing, type Place } from './lib/ipc.ts'
 import { follow } from './lib/links.ts'
+import { loadMc, loadMcServers, mcStatus } from './lib/minecraft.ts'
 import { files } from './lib/open.ts'
 import { goPage, type Page, page } from './lib/page.ts'
 import { isRoot, parent } from './lib/path.ts'
@@ -78,6 +80,7 @@ import { Codes } from './views/codes.tsx'
 import { Connect } from './views/connect.tsx'
 import { Devices } from './views/devices.tsx'
 import { Hosts } from './views/hosts.tsx'
+import { Minecraft } from './views/minecraft.tsx'
 import { Forwards, Keys, Known, Settings, Snippets } from './views/rest.tsx'
 import { UpdateButton, UpdateDialog } from './views/update.tsx'
 
@@ -157,6 +160,19 @@ export function Shell() {
     go()
     linked.addEventListener('link', go)
     return () => linked.removeEventListener('link', go)
+  }, [])
+  // The Hosts page offers Connect with Minecraft only for real Minecraft servers, so their list is kept close.
+  useEffect(() => {
+    const read = () => {
+      void loadMc()
+        .then((s) => (s.settings.enabled ? loadMcServers() : undefined))
+        .catch(() => {})
+    }
+    read()
+    const timer = setInterval(() => {
+      if (!document.hidden && mcStatus.get()?.settings.enabled) void loadMcServers()
+    }, 15_000)
+    return () => clearInterval(timer)
   }, [])
   useEffect(() => {
     const keys = (e: KeyboardEvent) => {
@@ -290,6 +306,7 @@ export function Shell() {
           <div className="min-w-0 flex-1 overflow-x-hidden overflow-y-auto">
             <div className={clsx('mx-auto max-w-6xl', narrow ? 'px-4 py-5' : 'px-7 py-6')}>
               {now === 'hosts' && <Hosts />}
+              {now === 'minecraft' && <Minecraft />}
               {now === 'forwards' && <Forwards />}
               {now === 'keys' && <Keys />}
               {now === 'snippets' && <Snippets />}
@@ -430,13 +447,14 @@ function Bottom({ now }: { now: Page }) {
         trigger={
           <button
             type="button"
-            className={look(['forwards', 'keys', 'snippets', 'known', 'settings'].includes(now))}
+            className={look(['minecraft', 'forwards', 'keys', 'snippets', 'known', 'settings'].includes(now))}
           >
             <Ellipsis />
             {t('More')}
           </button>
         }
         items={[
+          { label: t('Minecraft'), icon: <Gamepad2 />, onClick: () => goPage('minecraft') },
           { label: t('Snippets'), icon: <SquareCode />, onClick: () => goPage('snippets') },
           { label: t('Keys'), icon: <KeyRound />, onClick: () => goPage('keys') },
           { label: t('Port forwarding'), icon: <ArrowLeftRight />, onClick: () => goPage('forwards') },
@@ -486,6 +504,7 @@ function Nav({ now }: { now: Page }) {
       className="flex w-(--sidebar) flex-none flex-col gap-0.5 overflow-y-auto border-e bg-side p-3"
     >
       {row('hosts', t('Hosts'), <Server />)}
+      {row('minecraft', t('Minecraft'), <Gamepad2 />)}
       {row('files', t('Files'), <Folder />)}
       {row('forwards', t('Port forwarding'), <ArrowLeftRight />)}
       <span className="my-2 h-px bg-line" />

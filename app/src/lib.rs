@@ -62,6 +62,9 @@ async fn start(app: Core<'_>, window: WebviewWindow) -> Result<Value> {
     app.peers.set_name(phone::name(app.inner()).await);
     if status == Status::Open {
         online(&app).await;
+        if let Err(e) = app.mc_ensure_bridge().await {
+            eprintln!("Minecraft bridge did not start: {e}");
+        }
     }
     Ok(json!({ "status": status, "os": std::env::consts::OS, "version": env!("CARGO_PKG_VERSION") }))
 }
@@ -73,7 +76,36 @@ async fn vault_create(app: Core<'_>, password: String) -> Result<()> {
 async fn vault_unlock(app: Core<'_>, password: String) -> Result<()> {
     slow(&app, move |a| a.vault.unlock(&password)).await?;
     online(&app).await;
+    if let Err(e) = app.mc_ensure_bridge().await {
+        eprintln!("Minecraft bridge did not start: {e}");
+    }
     Ok(())
+}
+
+// ── Minecraft ─────────────────────────────────────────────────────────────────
+#[tauri::command]
+async fn mc_status(app: Core<'_>) -> Result<Value> {
+    Ok(app.mc_status().await)
+}
+#[tauri::command]
+async fn mc_save_settings(app: Core<'_>, settings: airlink_desktop_core::minecraft::McSettings) -> Result<Value> {
+    app.mc_save_settings(settings).await
+}
+#[tauri::command]
+async fn mc_servers(app: Core<'_>) -> Result<Vec<Value>> {
+    app.mc_server_list().await
+}
+#[tauri::command]
+async fn mc_install_mod(app: Core<'_>) -> Result<Value> {
+    app.mc_install_mod()
+}
+#[tauri::command]
+async fn mc_launch(app: Core<'_>, panel: String, server: String) -> Result<Value> {
+    app.mc_launch(&panel, &server).await
+}
+#[tauri::command]
+async fn mc_join(app: Core<'_>, panel: String, server: String) -> Result<Value> {
+    app.mc_join(&panel, &server).await
 }
 #[tauri::command]
 async fn vault_password(app: Core<'_>, password: Option<String>) -> Result<()> {
@@ -766,6 +798,12 @@ pub fn run() {
             vm_host,
             vm_open_ssh,
             power,
+            mc_status,
+            mc_save_settings,
+            mc_servers,
+            mc_install_mod,
+            mc_launch,
+            mc_join,
             links_take,
             link_claim,
             link_open,

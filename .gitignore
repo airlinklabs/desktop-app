@@ -5,3 +5,6 @@ node_modules
 /app/gen/android/keystore.*
 /.dev
 /release
+/minecraft-mod/.gradle
+/minecraft-mod/build
+/minecraft-mod/run
