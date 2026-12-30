@@ -1,5 +1,14 @@
 # Changes
 
+## [0.6.0]
+
+- The console can be paused. The output holds still while you read, and goes on where it left off when you continue
+- On a Minecraft server the console suggests commands while you type and completes them with Tab, with the names of the players who are online and the commands of your plugins
+- See and control the screen of an Airlink virtual machine. On a phone there is a row of the keys a touch keyboard has not got, a Ctrl-Alt-Del button, a way to type a line of text, and full screen
+- Adding a host takes one step now, like in Termius: the plus button opens the host form straight away. The SSH key moved under Advanced
+- Connecting a panel, entering a code, and importing from OpenSSH or Termius all live in Settings now, so adding a plain host stays quick
+- Hosts from your own Termius on this computer can be brought in. On a fresh install the app offers it when it sees hosts in Termius or OpenSSH
+
 ## [0.5.2]
 
 - Phone: every page fits the screen. Nothing is cut off or has to be moved sideways any more, also with long names
