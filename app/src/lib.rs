@@ -892,6 +892,8 @@ pub fn run() {
             tray::tray,
             #[cfg(desktop)]
             tray::watch_termius,
+            #[cfg(target_os = "linux")]
+            tray::sound,
             front,
             quit,
             devices,

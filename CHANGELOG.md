@@ -1,5 +1,9 @@
 # Changes
 
+## [0.8.1]
+
+- Linux: the sound of the Termius message plays in the AppImage as well
+
 ## [0.8.0]
 
 - Themes: besides the default one there is Daybreak now, a white sheet on a warm sunrise with large icons, in light and dark. Choose it in the settings under Appearance

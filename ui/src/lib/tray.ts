@@ -1,5 +1,6 @@
 import { listen } from '@tauri-apps/api/event'
 import { t } from '../panel/lib/i18n.ts'
+import { system } from './core.ts'
 import { call } from './ipc.ts'
 import { isPhone } from './phone.ts'
 import { getLocal, setLocal } from './prefs.ts'
@@ -15,6 +16,13 @@ const notify = (title: string, body: string) => call('notify', { title, body })
 
 /** Decoded here and not in a media element, because web views do not all play files of the app. */
 async function sound() {
+  if (system.get().os === 'linux') {
+    const played = await call('sound').then(
+      () => true,
+      () => false,
+    )
+    if (played) return
+  }
   const { default: data } = await import('../assets/nudge.mp3?inline')
   const bytes = Uint8Array.from(atob(data.slice(data.indexOf(',') + 1)), (c) => c.charCodeAt(0))
   const audio = new AudioContext()

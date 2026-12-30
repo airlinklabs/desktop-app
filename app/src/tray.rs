@@ -109,6 +109,33 @@ pub fn watch_termius(app: AppHandle, on: bool) {
         }
     });
 }
+/// Plays the sound with a program of the system. The web view of Linux needs plugins for this that an AppImage does
+/// not have.
+#[cfg(target_os = "linux")]
+#[tauri::command]
+pub async fn sound(app: AppHandle) -> airlink_desktop_core::error::Result<()> {
+    use airlink_desktop_core::error::{err, fail};
+    let dir = app.path().app_cache_dir().map_err(|e| fail("io", e))?;
+    std::fs::create_dir_all(&dir)?;
+    let file = dir.join("nudge.wav");
+    std::fs::write(&file, include_bytes!("nudge.wav"))?;
+    let play = move || {
+        ["pw-play", "paplay", "aplay"].iter().any(|player| {
+            std::process::Command::new(player)
+                .arg(&file)
+                // Libraries of the AppImage do not fit the programs of the system.
+                .env_remove("LD_LIBRARY_PATH")
+                .env_remove("LD_PRELOAD")
+                .stdin(std::process::Stdio::null())
+                .stdout(std::process::Stdio::null())
+                .stderr(std::process::Stdio::null())
+                .status()
+                .is_ok_and(|s| s.success())
+        })
+    };
+    let played = tauri::async_runtime::spawn_blocking(play).await.map_err(|e| fail("io", e))?;
+    if played { Ok(()) } else { Err(err("unsupported")) }
+}
 fn is_termius(name: &str) -> bool {
     let name = name.to_ascii_lowercase();
     matches!(
