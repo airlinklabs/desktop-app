@@ -201,6 +201,21 @@ async fn picture(app: Core<'_>, panel: String, id: String) -> Result<Option<Stri
 async fn mc(app: Core<'_>, panel: String, id: String) -> Result<Value> {
     app.mc(&panel, self::id(&id)?).await
 }
+/// Reports what can be read of a Termius installation on this computer, for the one-time import. Reads only, on a
+/// copy, and returns no secrets. Not on phones, which have no Termius.
+#[cfg(not(target_os = "android"))]
+#[tauri::command]
+async fn termius_scan() -> Result<Value> {
+    let scan = tauri::async_runtime::spawn_blocking(airlink_desktop_core::termius::scan)
+        .await
+        .map_err(|e| fail("termius_unreadable", e))??;
+    Ok(serde_json::to_value(scan).unwrap_or_default())
+}
+#[cfg(target_os = "android")]
+#[tauri::command]
+async fn termius_scan() -> Result<Value> {
+    Ok(serde_json::json!({ "found": false }))
+}
 /// The link that is being dragged over the window, on systems that only tell its place.
 #[tauri::command]
 fn dragged() -> Option<String> {
@@ -730,6 +745,7 @@ pub fn run() {
             link_open,
             picture,
             mc,
+            termius_scan,
             dragged,
             edit_file,
             editors,

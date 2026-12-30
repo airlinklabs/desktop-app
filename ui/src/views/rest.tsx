@@ -561,6 +561,67 @@ function EditorField() {
     </Field>
   )
 }
+type Scan = {
+  found: boolean
+  hasKey: boolean
+  dbOpened: boolean
+  records: number
+  decrypted: number
+  fields: string[]
+  error: string | null
+}
+
+/** Bringing hosts in from elsewhere on this computer. */
+function ImportPanel() {
+  const [scan, setScan] = useState<Scan | null>(null)
+  const ssh = useAction(async () => {
+    const n = await change<number>('openssh_import', {})
+    toast(
+      n
+        ? t('{n, plural, one {# host} other {# hosts}} imported', { n })
+        : t('There is nothing new to import.'),
+    )
+  })
+  const term = useAction(async () => setScan(await call<Scan>('termius_scan')))
+  return (
+    <Panel title={t('Import')} description={t('Bring in hosts you already have on this computer.')}>
+      <div className="grid gap-4">
+        <div className="flex flex-wrap items-center gap-2">
+          <Button busy={ssh.busy} onClick={() => ssh.run()}>
+            {t('From OpenSSH')}
+          </Button>
+          <p className="text-sm text-dim">{t('Reads your ~/.ssh/config.')}</p>
+        </div>
+        <div className="grid gap-2">
+          <div className="flex flex-wrap items-center gap-2">
+            <Button busy={term.busy} onClick={() => term.run()}>
+              {t('Check for Termius')}
+            </Button>
+            <p className="text-sm text-dim">
+              {t('Reads your own Termius data on this computer. It is never changed.')}
+            </p>
+          </div>
+          {scan && (
+            <Note kind={scan.found && scan.dbOpened && !scan.error ? 'info' : 'warn'}>
+              {!scan.found
+                ? t('No Termius installation was found on this computer.')
+                : scan.error
+                  ? t('Termius was found, but its data could not be read.')
+                  : t(
+                      'Found {records, plural, one {# record} other {# records}} and {decrypted, plural, one {# encrypted field} other {# encrypted fields}} that your key opens.',
+                      {
+                        records: scan.records,
+                        decrypted: scan.decrypted,
+                      },
+                    )}
+            </Note>
+          )}
+        </div>
+      </div>
+    </Panel>
+  )
+}
+
 export function Settings() {
   const p = usePrefs()
   const l = useLocal()
@@ -676,6 +737,7 @@ export function Settings() {
             )}
           </div>
         </Panel>
+        {!isPhone && <ImportPanel />}
         <Updates version={sys.version} />
       </div>
       {password === 'set' && (
