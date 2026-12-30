@@ -1,4 +1,4 @@
-import { Folder, Globe, Monitor, Server as Rack, SquareCode, SquareTerminal } from 'lucide-react'
+import { Folder, Globe, Monitor, MonitorPlay, Server as Rack, SquareCode, SquareTerminal } from 'lucide-react'
 import { type ReactNode, useEffect } from 'react'
 import { t } from '../panel/lib/i18n.ts'
 import { clsx, store } from '../panel/ui/core.tsx'
@@ -14,7 +14,7 @@ import {
   type Server,
   type Vm,
 } from './ipc.ts'
-import { files, serverConsole, shell, vmFiles, vmShell } from './open.ts'
+import { files, serverConsole, shell, vmFiles, vmOpen } from './open.ts'
 
 /** Everything that somebody can open: SSH hosts, and what the panels have. */
 export type Kind = 'host' | 'server' | 'site' | 'vm'
@@ -86,7 +86,10 @@ export function listThings(s: Saved, all: Record<string, { data?: Overview }>): 
           panel,
           vm,
           place: h ? { kind: 'host', id: h.id } : null,
-          ways: [terminal((w) => vmShell(panel.id, vm, w)), folder((w) => vmFiles(panel.id, vm, w))],
+          ways: [
+            { label: t('Connect'), icon: <MonitorPlay />, run: (w) => vmOpen(panel.id, vm, w) },
+            folder((w) => vmFiles(panel.id, vm, w)),
+          ],
         }
       })
       return [...servers, ...vms]

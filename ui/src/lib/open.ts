@@ -18,7 +18,8 @@ export const serverConsole = (p: string, s: Pick<Server, 'id' | 'name'>, where: 
   openOnce({ type: 'console', panel: p, id: s.id }, s.name, where)
 export const serial = (p: string, v: Vm) =>
   open({ type: 'term', target: { kind: 'serial', panel: p, vm: v.id } }, v.name)
-export const screen = (p: string, v: Vm) => openOnce({ type: 'screen', panel: p, vm: v.id }, v.name)
+export const screen = (p: string, v: Vm, where: Beside = false) =>
+  openOnce({ type: 'screen', panel: p, vm: v.id }, v.name, where)
 
 /** The saved host of a virtual machine. Offers to open a port when SSH cannot be reached from outside. */
 export async function machine(panel: string, vm: string): Promise<string | null> {
@@ -45,6 +46,15 @@ export async function machine(panel: string, vm: string): Promise<string | null>
 export async function vmShell(panel: string, v: Vm, where: Beside = false) {
   const id = await machine(panel, v.id)
   if (id) open({ type: 'term', target: { kind: 'host', id } }, v.name, where)
+}
+/** The way that fits the machine: its screen if it was installed with a picture, otherwise a terminal. */
+export async function vmOpen(panel: string, v: Vm, where: Beside = false) {
+  try {
+    if (await call<boolean>('vm_graphic', { panel, vm: v.id })) return screen(panel, v, where)
+  } catch (e) {
+    return toastError(e)
+  }
+  return vmShell(panel, v, where)
 }
 export async function vmFiles(panel: string, v: Vm, where: Beside = false) {
   const id = await machine(panel, v.id)

@@ -4,10 +4,12 @@
 
 - The console can be paused. The output holds still while you read, and goes on where it left off when you continue
 - On a Minecraft server the console suggests commands while you type and completes them with Tab, with the names of the players who are online and the commands of your plugins
-- See and control the screen of an Airlink virtual machine. On a phone there is a row of the keys a touch keyboard has not got, a Ctrl-Alt-Del button, a way to type a line of text, and full screen
+- See and control the screen of an Airlink virtual machine, on the computer and on the phone, from every network that reaches the panel. Machines that were installed from an ISO, such as Windows or a desktop, open with their screen, all others with a terminal. After a change of the network the screen connects again by itself
+- On a phone the screen has a keyboard, a row with Ctrl, Alt, Esc, Tab and arrows, and a real size that a finger moves
 - Adding a host takes one step now, like in Termius: the plus button opens the host form straight away. The SSH key moved under Advanced
-- Connecting a panel, entering a code, and importing from OpenSSH or Termius all live in Settings now, so adding a plain host stays quick
-- Hosts from your own Termius on this computer can be brought in. On a fresh install the app offers it when it sees hosts in Termius or OpenSSH
+- Connecting a panel, entering a code, and importing from OpenSSH all live in Settings now, so adding a plain host stays quick
+- On a fresh install the app offers to bring in the hosts of OpenSSH
+- Settings can check whether the data of Termius on this computer is readable. It does not import anything yet
 - Put anything into a folder and sort it as you like. A folder can hold SSH hosts and the servers, websites and machines of a panel together, with no fixed separation. Use "Move to folder" on a host or a thing
 
 ## [0.5.2]

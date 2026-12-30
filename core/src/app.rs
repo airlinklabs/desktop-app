@@ -630,6 +630,12 @@ impl App {
         let w = self.sessions.add(sink);
         Ok(self.sessions.run(w, |rx, out| async move { c.serial(&vm, rx, out).await }))
     }
+    /// Whether a machine is used by its screen. Ready images have a login for SSH, everything else was installed
+    /// from an ISO and shows its picture, like Windows or a desktop.
+    pub async fn vm_graphic(&self, panel: &str, vm: &str) -> Result<bool> {
+        let v = self.panel(panel)?.api("GET", &format!("/vms/{vm}"), None).await?;
+        Ok(v["username"].is_null() || v["os"].as_str().is_some_and(|o| o.to_lowercase().contains("windows")))
+    }
     pub fn open_screen(&self, panel: &str, vm: String, sink: Sink) -> Result<String> {
         let c = self.panel(panel)?;
         let w = self.sessions.add(sink);

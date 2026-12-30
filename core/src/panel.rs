@@ -411,10 +411,12 @@ impl Client {
         let url = format!("{}/api/v1/vms/{vm}/screen", self.panel.url);
         let mut ws = self.socket(&url, &self.panel.token, Duration::from_secs(15)).await?;
         out.note(Note::Live);
-        let mut beat = tokio::time::interval(Duration::from_secs(25));
+        // A phone that changes its network gets no word that the old connection is dead. Missing answers tell.
+        let mut beat = tokio::time::interval(Duration::from_secs(5));
+        let mut heard = tokio::time::Instant::now();
         loop {
             tokio::select! {
-                m = async { out.flow.room().await; ws.next().await } => match m {
+                m = async { out.flow.room().await; ws.next().await } => { heard = tokio::time::Instant::now(); match m {
                     Some(Ok(Message::Binary(b))) => out.data(b),
                     Some(Ok(Message::Close(c))) => {
                         let why = c.map(|c| c.reason.to_string()).filter(|c| !c.is_empty());
@@ -422,7 +424,7 @@ impl Client {
                     }
                     Some(Ok(_)) => {}
                     Some(Err(_)) | None => return Err(err("connection_lost")),
-                },
+                }},
                 m = rx.recv() => match m {
                     Some(In::Data(b)) => {
                         for part in b.chunks(16 << 10) {
@@ -435,6 +437,9 @@ impl Client {
                     None => return Ok(None),
                 },
                 _ = beat.tick() => {
+                    if heard.elapsed() > Duration::from_secs(20) {
+                        return Err(err("connection_lost"));
+                    }
                     let _ = ws.send(Message::Ping(Default::default())).await;
                 }
             }

@@ -17,7 +17,7 @@ import { carry } from '../lib/dock.ts'
 import { useDrop } from '../lib/drag.ts'
 import { call, codeOf, type Host, type HostInput, type Panel, type Vm } from '../lib/ipc.ts'
 import { connecting } from '../lib/links.ts'
-import { inPanel, localShell, machine, screen, serial, shell } from '../lib/open.ts'
+import { inPanel, localShell, machine, screen, serial, shell, vmShell } from '../lib/open.ts'
 import { goPage } from '../lib/page.ts'
 import { isPhone, useNarrow } from '../lib/phone.ts'
 import { getLocal, setLocal, useLocal } from '../lib/prefs.ts'
@@ -226,7 +226,7 @@ export function Hosts() {
       )}
       {empty ? (
         <div className="grid gap-5">
-          {sources && (sources.openssh || sources.termius) && (
+          {sources?.openssh && (
             <Note
               title={t('You already have hosts on this computer')}
               actions={
@@ -235,11 +235,7 @@ export function Hosts() {
                 </Button>
               }
             >
-              {sources.openssh && sources.termius
-                ? t('Hosts from OpenSSH and Termius can be brought in from Settings.')
-                : sources.termius
-                  ? t('Hosts from Termius can be brought in from Settings.')
-                  : t('Hosts from OpenSSH can be brought in from Settings.')}
+              {t('Hosts from OpenSSH can be brought in from Settings.')}
             </Note>
           )}
           <EmptyState
@@ -409,6 +405,11 @@ function Card({ x, edit, move }: { x: Thing; edit: (h: Partial<Host>) => void; m
               label: t('Screen'),
               icon: <MonitorPlay />,
               onClick: () => void screen(x.panel.id, x.vm),
+            },
+            {
+              label: t('Terminal'),
+              icon: <SquareTerminal />,
+              onClick: () => void vmShell(x.panel.id, x.vm),
             },
             {
               label: t('Serial console'),

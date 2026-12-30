@@ -316,6 +316,10 @@ async fn term_open(
 async fn term_send(app: Core<'_>, id: String, data: String) -> Result<()> {
     app.sessions.send(&id, In::Data(data.into())).await
 }
+#[tauri::command]
+async fn vm_graphic(app: Core<'_>, panel: String, vm: String) -> Result<bool> {
+    app.vm_graphic(&panel, id(&vm)?).await
+}
 /// Raw input for a VM screen (VNC). It is binary, so it does not go through `term_send`.
 #[tauri::command]
 async fn screen_send(app: Core<'_>, id: String, data: Vec<u8>) -> Result<()> {
@@ -775,6 +779,7 @@ pub fn run() {
             term_open,
             term_send,
             screen_send,
+            vm_graphic,
             term_size,
             term_drawn,
             term_close,

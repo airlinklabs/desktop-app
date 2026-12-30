@@ -243,5 +243,5 @@ export function openScreen(
   out.onmessage = (m) => (m instanceof ArrayBuffer ? on.data(m) : on.note(m as unknown as Note))
   return call<string>('term_open', { target: { kind: 'screen', panel, vm }, cols: 0, rows: 0, out })
 }
-export const sendScreen = (id: string, data: ArrayBuffer) =>
-  call('screen_send', { id, data: Array.from(new Uint8Array(data)) })
+export const sendScreen = (id: string, data: Uint8Array) =>
+  call('screen_send', { id, data: Array.from(data) })
