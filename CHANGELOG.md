@@ -1,5 +1,9 @@
 # Changes
 
+## [0.8.0]
+
+- Themes: besides the default one there is Daybreak now, a white sheet on a warm sunrise with large icons, in light and dark. Choose it in the settings under Appearance
+
 ## [0.7.0]
 
 - Drag a server, website, machine or host out of the window onto the desktop. It becomes a shortcut that opens it in the app

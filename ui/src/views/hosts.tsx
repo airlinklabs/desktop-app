@@ -67,6 +67,7 @@ import {
 import { Power, powerAll, powerItems } from '../panes/console.tsx'
 import { scan, sharing } from './codes.tsx'
 import { importSsh } from './import.ts'
+import { Tile } from './tile.tsx'
 
 const asInput = (h?: Partial<Host>): HostInput => ({
   id: h?.id ?? null,
@@ -221,6 +222,7 @@ export function Hosts() {
   return (
     <>
       <PageHeader
+        icon={<Tile />}
         title={t('Hosts')}
         actions={
           <>

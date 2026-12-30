@@ -9,6 +9,7 @@ import { base } from '../lib/path.ts'
 import { isPhone, useNarrow } from '../lib/phone.ts'
 import { setLocal, useLocal } from '../lib/prefs.ts'
 import { tabs } from '../lib/tabs.ts'
+import { setTheme, type Theme, themeOf, themes } from '../lib/theme.ts'
 import { applyTray } from '../lib/tray.ts'
 import { date } from '../panel/lib/format.ts'
 import { getLocale, languages, setLocale, t } from '../panel/lib/i18n.ts'
@@ -42,6 +43,7 @@ import { typing } from '../panes/term.tsx'
 import { scan } from './codes.tsx'
 import { importSsh } from './import.ts'
 import { Row, Section, SwitchRow } from './rows.tsx'
+import { Tile } from './tile.tsx'
 import { Updates } from './update.tsx'
 
 const drop = async (kind: string, id: string, name: string, body: string) => {
@@ -59,6 +61,7 @@ export function Forwards() {
   return (
     <>
       <PageHeader
+        icon={<Tile />}
         title={t('Port forwarding')}
         description={t('Reach services behind a server as if they ran here, or the other way round.')}
         actions={
@@ -253,6 +256,7 @@ export function Keys() {
   return (
     <>
       <PageHeader
+        icon={<Tile />}
         title={t('Keys')}
         description={t(
           'Safer than passwords. The private part only goes to your own devices, or to whom you give it.',
@@ -418,6 +422,7 @@ export function Snippets() {
   return (
     <>
       <PageHeader
+        icon={<Tile />}
         title={t('Snippets')}
         description={t('Commands you need often. {key} runs them in the open terminal.', {
           key: navigator.platform.startsWith('Mac') ? '⌘K' : 'Ctrl+Shift+K',
@@ -507,6 +512,7 @@ export function Known() {
   return (
     <>
       <PageHeader
+        icon={<Tile />}
         title={t('Known hosts')}
         description={t('Fingerprints you trust. If a server suddenly shows another one, the app stops.')}
       />
@@ -582,9 +588,20 @@ export function Settings() {
   const act = useAction(lock)
   return (
     <>
-      <PageHeader title={t('Settings')} />
+      <PageHeader icon={<Tile />} title={t('Settings')} />
       <div className="grid max-w-3xl gap-7">
         <Section title={t('Appearance')}>
+          <Row label={t('Theme')}>
+            <Segmented
+              label={t('Theme')}
+              value={themeOf(l.theme)}
+              onChange={setTheme}
+              options={Object.entries(themes).map(([value, name]) => ({
+                value: value as Theme,
+                label: t(name),
+              }))}
+            />
+          </Row>
           <Row label={t('Mode')}>
             <Segmented
               label={t('Mode')}

@@ -89,7 +89,11 @@ export function Places({
     ))
   const own = list('host')
   return (
-    <nav aria-label={t('Places')} className="w-52 flex-none overflow-y-auto border-e bg-side p-2">
+    <nav
+      data-part="side"
+      aria-label={t('Places')}
+      className="w-52 flex-none overflow-y-auto border-e bg-side p-2"
+    >
       {own.length > 0 && <Title>{t('SSH hosts')}</Title>}
       {things(own)}
       {s.panels.map((p) => {

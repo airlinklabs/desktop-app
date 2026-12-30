@@ -1,0 +1,140 @@
+/*
+ * Themes of the app. The default one is in `panel/styles.css`. Another one sets the same tokens for
+ * `:root[data-look="…"]`, dark first and then light, and may change the marked parts of the window (`data-part`).
+ */
+
+/* Daybreak: a white sheet on a warm sunrise, with a sidebar to see through and large icons. After the theme of the
+   same name for the panel. */
+:root[data-look="daybreak"] {
+  --bg: #121316;
+  --side: #121316;
+  --panel: #1d1f24;
+  --raise: #2a2d33;
+  --field: #212329;
+  --line: #2c2f36;
+  --edge: #3b3f48;
+  --ctl: #747b88;
+  --ink: #f3f4f6;
+  --dim: #a9afba;
+  --brand: #f3f4f6;
+  --brand-ink: #17181c;
+  --radius: 8px;
+  --radius-lg: 12px;
+  --sky-1: #3b2c19;
+  --sky-2: #2a2219;
+  --sky-3: #1a1918;
+  --haze: #7a4a3a40;
+  --sheet: #17181c;
+  --lift: 0 1px 2px #0006;
+}
+:root[data-look="daybreak"][data-theme="light"] {
+  --bg: #f9fafb;
+  --side: #f9fafb;
+  --panel: #fff;
+  --raise: #f1f2f4;
+  --field: #fff;
+  --line: #e8eaed;
+  --edge: #d2d6dc;
+  --ctl: #7f8794;
+  --ink: #111827;
+  --dim: #565e6c;
+  --brand: #1f2937;
+  --brand-ink: #fff;
+  --sky-1: #ebcb97;
+  --sky-2: #f3e1b6;
+  --sky-3: #f8f2df;
+  --haze: #a5837a59;
+  --sheet: #fff;
+  --lift: 0 1px 2px #1118270f;
+}
+[data-look="daybreak"] {
+  /* On a phone the sheet would only take room, as in the panel. */
+  @media (width > 700px) {
+    --sidebar: 244px;
+    & [data-part="window"] {
+      background:
+        radial-gradient(90px 150px at 238px 400px, var(--haze), transparent),
+        linear-gradient(var(--sky-1), var(--sky-2) 14%, var(--sky-3) 32%, var(--bg) 52%) var(--bg);
+    }
+    & [data-part="head"],
+    & [data-part="side"] {
+      background: none;
+      border-color: transparent;
+    }
+    & [data-part="sheet"] {
+      margin-block-end: 10px;
+      margin-inline-end: 10px;
+      border-radius: 14px;
+      background: var(--sheet);
+      box-shadow:
+        0 0 0 1px color-mix(in srgb, var(--line) 70%, transparent),
+        var(--lift);
+    }
+    /* Without the list of places, the sheet has no neighbor at its start. */
+    & [data-part="sheet"]:first-child {
+      margin-inline-start: 10px;
+    }
+    & [data-part="head"] :is(button, [role="tab"]):hover,
+    & [data-part="side"] button:hover {
+      background: color-mix(in srgb, var(--panel) 45%, transparent);
+    }
+    & [data-part="head"] :is([aria-current], [aria-selected="true"]),
+    & [data-part="side"] [aria-current="page"] {
+      background: color-mix(in srgb, var(--panel) 72%, transparent);
+      box-shadow: var(--lift);
+    }
+    & [data-part="side"] > .bg-line {
+      background: color-mix(in srgb, var(--ink) 9%, transparent);
+    }
+  }
+  & h1 {
+    font-weight: 700;
+  }
+  & .panel {
+    box-shadow: var(--lift);
+  }
+  /* A large icon that fills the start of the card */
+  & .card {
+    gap: 14px;
+    padding-block: 0;
+    padding-inline: 0 12px;
+    min-height: 66px;
+  }
+  & .card > button {
+    align-self: stretch;
+    gap: 14px;
+  }
+  & .card > button > :first-child {
+    align-self: stretch;
+    width: 64px;
+    height: auto;
+    min-height: 64px;
+    border-radius: 0;
+    border-start-start-radius: 11px;
+    border-end-start-radius: 11px;
+    background: var(--raise);
+  }
+  & .card > button > :last-child {
+    padding-block: 10px;
+  }
+  @media (hover: hover) {
+    & .card > span > :not(:last-child) {
+      opacity: 0;
+      transition: opacity 120ms;
+    }
+    & .card:is(:hover, :focus-within, [data-on]) > span > * {
+      opacity: 1;
+    }
+  }
+}
+.tile {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 52px;
+  height: 52px;
+  border: 5px solid var(--raise);
+  border-radius: 13px;
+  background: var(--panel);
+  color: var(--dim);
+}

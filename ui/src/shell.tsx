@@ -234,9 +234,10 @@ export function Shell() {
   const total = jobs.reduce((n, v) => n + v.bytes, 0)
   const done = jobs.reduce((n, v) => n + v.bytesDone, 0)
   return (
-    <div className="flex h-full flex-col bg-bg">
+    <div data-part="window" className="flex h-full flex-col bg-bg">
       <header
         data-strip
+        data-part="head"
         className="flex h-11 flex-none items-center gap-1 border-b bg-side px-2 pointer-coarse:h-13"
       >
         <Head on={!tab} short={narrow} />
@@ -304,7 +305,7 @@ export function Shell() {
       <main className="relative min-h-0 flex-1">
         <div className={clsx('absolute inset-0 flex', tab && 'hidden')}>
           {!narrow && <Nav now={now} />}
-          <div data-scroll className="min-w-0 flex-1 overflow-x-hidden overflow-y-auto">
+          <div data-scroll data-part="sheet" className="min-w-0 flex-1 overflow-x-hidden overflow-y-auto">
             <div className={clsx('mx-auto max-w-6xl', narrow ? 'px-4 py-5' : 'px-7 py-6')}>
               <Safe key={now}>
                 {now === 'hosts' && <Hosts />}
@@ -348,6 +349,7 @@ const sharable = (c: Content) => c.type === 'console' || (c.type === 'term' && c
 /** Back, staying awake and the color behind the bars: what only a phone wants. */
 function usePhone() {
   const mode = useMode()
+  const { theme } = useLocal()
   const { panes } = tabs.use()
   const moving = transfers.use().some(running)
   const open = Object.values(panes).filter(
@@ -358,7 +360,7 @@ function usePhone() {
     if (!isPhone) return
     const text = getComputedStyle(document.documentElement).getPropertyValue('--side').trim()
     void phone('look', { text, on: mode === 'dark' }).catch(() => {})
-  }, [mode])
+  }, [mode, theme])
   useEffect(() => {
     if (!isPhone) return
     const text = t('Connections stay open')
@@ -505,6 +507,7 @@ function Nav({ now }: { now: Page }) {
   )
   return (
     <nav
+      data-part="side"
       aria-label={t('Areas')}
       className="flex w-(--sidebar) flex-none flex-col gap-0.5 overflow-y-auto border-e bg-side p-3"
     >
@@ -658,7 +661,7 @@ function Panes() {
   // In a fixed order, so nothing is mounted again when tabs change places.
   const all = Object.values(s.panes)
   return (
-    <div ref={box} className="relative min-w-0 flex-1 overflow-hidden">
+    <div ref={box} data-part="sheet" className="relative min-w-0 flex-1 overflow-hidden">
       {all.map((p) => {
         const home = s.tabs.find((x) => leaves(x.root).includes(p.id))
         if (!home) return null

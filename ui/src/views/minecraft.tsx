@@ -46,6 +46,7 @@ import {
   toastError,
 } from '../panel/ui/core.tsx'
 import { Power } from '../panes/console.tsx'
+import { Tile } from './tile.tsx'
 
 const blank: McSettings = {
   enabled: false,
@@ -135,6 +136,7 @@ export function Minecraft() {
   return (
     <>
       <PageHeader
+        icon={<Tile />}
         title={t('Minecraft')}
         description={t('Join your Airlink servers from here and manage them inside the game.')}
         actions={

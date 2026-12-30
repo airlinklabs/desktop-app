@@ -1,4 +1,5 @@
 @import "./panel/styles.css";
+@import "./themes.css";
 
 /* A program, not a page: nothing outside of its lists scrolls, and labels are not selected by accident. */
 html,

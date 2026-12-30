@@ -46,6 +46,8 @@ The interface only calls the commands in `app/src/lib.rs` and hears the event `c
 
 **Minecraft (optional).** `core/src/minecraft.rs` keeps the feature behind a switch. When it is on, the app opens a small HTTP bridge on `127.0.0.1` with a new token on each start and writes it to `bridge.json` in its data folder. The Fabric mod (`minecraft-mod/`, embedded as `core/resources/airlink-mod.jar`) reads that file and asks the bridge for Minecraft servers, console lines, players, commands and power. The panel key stays in the vault. The launcher builds a Java command line for an installed Fabric profile, copies the mod into its `mods` folder, starts the game and leaves a join request that the mod takes when it is at the title screen. This uses an offline player name, not a Microsoft login.
 
+**Themes.** They come with the app and are not loaded from anywhere. `ui/src/lib/theme.ts` names them, and `ui/src/themes.css` sets the tokens of each for dark and light.
+
 **Panes.** A tab is a tree of panes with dividers (`ui/src/lib/tabs.ts`), and all steps on it are pure functions. `lib/dock.ts` carries something over the window and decides on which side it goes. Files have their own dragging in `lib/drag.ts`, because they are copied and not opened. `lib/things.tsx` lists all hosts, servers, websites and machines with their icons and ways to open them, for every place that shows them.
 
 **Links from the browser.** The web views report files that are dragged in, but not links. `drop/` closes this gap on each system. A link is only compared with the panels that are connected; files in it are then copied with the key of the app, never downloaded from the address. The window cannot navigate anywhere, so a dropped link never replaces the app.

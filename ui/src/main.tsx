@@ -8,11 +8,11 @@ import { codes } from './lib/errors.ts'
 import { call, type Status } from './lib/ipc.ts'
 import { carryLink } from './lib/links.ts'
 import { listenShares } from './lib/share.ts'
+import { applyTheme } from './lib/theme.ts'
 import { applyTray, listenTray } from './lib/tray.ts'
 import { watchUpdates } from './lib/update.ts'
 import { addTexts } from './panel/lib/errors.ts'
 import { pickLocale, setLocale, t, useLocale } from './panel/lib/i18n.ts'
-import { apply } from './panel/lib/prefs.ts'
 import {
   Button,
   confirm,
@@ -161,7 +161,7 @@ function App() {
     </div>
   )
 }
-apply()
+applyTheme()
 addTexts(codes)
 // Parts of the panel open links in a new window. Here the browser does that.
 window.open = ((url?: string | URL) => {

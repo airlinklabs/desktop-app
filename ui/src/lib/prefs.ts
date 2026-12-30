@@ -11,6 +11,8 @@ export interface Local {
   places: boolean
   /** Path of the editor for files. Empty is the first one that is installed. */
   editor: string
+  /** Name of a theme in `theme.ts` */
+  theme: string
   /** Load and install new versions without being asked */
   updates: boolean
   /** Closing the window leaves the app running in the tray */
@@ -34,6 +36,7 @@ const defaults: Local = {
   view: 'list',
   places: true,
   editor: '',
+  theme: 'default',
   updates: true,
   tray: true,
   toldTray: false,

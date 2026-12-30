@@ -25,6 +25,7 @@ import {
   toastError,
 } from '../panel/ui/core.tsx'
 import { scan } from './codes.tsx'
+import { Tile } from './tile.tsx'
 
 const systems: Record<string, string> = {
   windows: 'Windows',
@@ -60,6 +61,7 @@ export function Devices() {
   return (
     <>
       <PageHeader
+        icon={<Tile />}
         title={t('Devices')}
         description={t('Hosts, keys and panels stay the same on all of them, directly and encrypted.')}
         actions={
