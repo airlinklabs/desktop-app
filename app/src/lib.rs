@@ -101,16 +101,27 @@ async fn mc_servers(app: Core<'_>) -> Result<Vec<Value>> {
     app.mc_server_list().await
 }
 #[tauri::command]
-async fn mc_install_mod(app: Core<'_>) -> Result<Value> {
-    app.mc_install_mod()
-}
-#[tauri::command]
 async fn mc_launch(app: Core<'_>, panel: String, server: String) -> Result<Value> {
     app.mc_launch(&panel, &server).await
 }
 #[tauri::command]
-async fn mc_join(app: Core<'_>, panel: String, server: String) -> Result<Value> {
-    app.mc_join(&panel, &server).await
+fn mc_progress(app: Core<'_>) -> Value {
+    app.mc_progress()
+}
+#[tauri::command]
+fn mc_cancel(app: Core<'_>) {
+    app.mc_cancel();
+}
+/// Opens the page of Microsoft in the browser and waits until the person is back. `done` is what it shows then.
+#[tauri::command]
+async fn mc_sign_in(app: Core<'_>, handle: AppHandle, done: String) -> Result<()> {
+    let s = app.mc_sign_in().await?;
+    handle.opener().open_url(&s.url, None::<&str>).map_err(|e| fail("io", e))?;
+    app.mc_signed_in(s, &done).await
+}
+#[tauri::command]
+async fn mc_sign_out(app: Core<'_>) -> Result<()> {
+    slow(&app, |a| a.mc_sign_out()).await
 }
 #[tauri::command]
 async fn vault_password(app: Core<'_>, password: Option<String>) -> Result<()> {
@@ -840,9 +851,11 @@ pub fn run() {
             mc_status,
             mc_save_settings,
             mc_servers,
-            mc_install_mod,
             mc_launch,
-            mc_join,
+            mc_progress,
+            mc_cancel,
+            mc_sign_in,
+            mc_sign_out,
             links_take,
             link_claim,
             link_open,

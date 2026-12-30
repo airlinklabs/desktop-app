@@ -126,6 +126,7 @@ pub struct Me {
     pub port: u16,
     /// Do not ask the router to open a port.
     pub quiet: bool,
+    pub minecraft: Option<crate::microsoft::Account>,
 }
 #[derive(Clone, Default, Serialize, Deserialize)]
 #[serde(default, rename_all = "camelCase")]

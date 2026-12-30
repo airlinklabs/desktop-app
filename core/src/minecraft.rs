@@ -3,15 +3,17 @@
 
 use crate::app::App;
 use crate::error::{Result, err, fail};
+use crate::launcher::{self, Busy, Launcher, Player, Work};
+use crate::microsoft;
 use crate::util::{lock, random};
 use crate::vault::Panel;
 use async_trait::async_trait;
 use base64::Engine;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
-use std::collections::HashMap;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::process::Stdio;
+use std::sync::atomic::Ordering::Relaxed;
 use std::sync::{Arc, Weak};
 use std::time::Duration;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
@@ -19,10 +21,6 @@ use tokio::net::TcpListener;
 use tokio::task::JoinHandle;
 use tokio_util::sync::CancellationToken;
 
-/// The mod jar that ships inside the desktop app. `scripts/minecraft-mod.sh` copies it here after a build.
-pub const MOD_VERSION: &str = "1.0.0";
-pub const MOD_FILE: &str = "airlink-mod-1.0.0.jar";
-const MOD_JAR: &[u8] = include_bytes!("../resources/airlink-mod.jar");
 const SETTINGS_FILE: &str = "minecraft.json";
 const BRIDGE_FILE: &str = "bridge.json";
 const LAUNCH_LOG: &str = "minecraft-launch.log";
@@ -32,35 +30,14 @@ const BRIDGE_VERSION: u32 = 1;
 #[serde(default, rename_all = "camelCase")]
 pub struct McSettings {
     pub enabled: bool,
-    /// Empty means the usual place of the Minecraft launcher on this computer.
-    pub game_dir: String,
-    /// Name for offline play. Servers with online mode need a real Microsoft account and will refuse it.
+    /// Name without a Microsoft account. Only servers without online mode accept it.
     pub username: String,
     pub memory_mb: u32,
-    /// Empty means the newest installed Fabric profile.
-    pub version_id: String,
-    /// Empty means `java` from PATH, then `JAVA_HOME`.
-    pub java: String,
 }
 impl Default for McSettings {
     fn default() -> Self {
-        Self {
-            enabled: false,
-            game_dir: String::new(),
-            username: "Player".into(),
-            memory_mb: 2048,
-            version_id: String::new(),
-            java: String::new(),
-        }
+        Self { enabled: false, username: "Player".into(), memory_mb: 2048 }
     }
-}
-
-#[derive(Clone, Debug, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct McProfile {
-    pub id: String,
-    pub game_version: String,
-    pub loader: String,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
@@ -72,14 +49,10 @@ pub struct PendingJoin {
     pub address: String,
 }
 
-/// One already-built command line, split into program and arguments.
-#[derive(Clone, Debug, PartialEq)]
-pub struct McCommand {
-    pub program: String,
-    pub args: Vec<String>,
-    pub dir: PathBuf,
-    pub profile: String,
-    pub game_version: String,
+/// The game that this app started
+pub struct Game {
+    child: std::process::Child,
+    version: String,
 }
 
 pub struct Bridge {
@@ -111,9 +84,6 @@ pub fn load_settings(app: &App) -> McSettings {
 }
 
 fn clean_settings(mut s: McSettings) -> McSettings {
-    s.game_dir = s.game_dir.trim().to_owned();
-    s.version_id = s.version_id.trim().to_owned();
-    s.java = s.java.trim().to_owned();
     s.username = s.username.trim().to_owned();
     if s.username.len() < 3
         || s.username.len() > 16
@@ -131,93 +101,6 @@ fn save_settings(app: &App, s: &McSettings) -> Result<()> {
     Ok(())
 }
 
-/// The usual game folder of the official launcher, when the person did not pick another one.
-pub fn default_game_dir() -> Option<PathBuf> {
-    #[cfg(windows)]
-    {
-        return dirs::data_dir().map(|d| d.join(".minecraft"));
-    }
-    #[cfg(target_os = "macos")]
-    {
-        return dirs::data_dir().map(|d| d.join("minecraft"));
-    }
-    #[cfg(all(unix, not(target_os = "macos")))]
-    {
-        return dirs::home_dir().map(|h| h.join(".minecraft"));
-    }
-    #[allow(unreachable_code)]
-    None
-}
-
-pub fn game_dir(s: &McSettings) -> Option<PathBuf> {
-    if !s.game_dir.is_empty() {
-        return Some(PathBuf::from(&s.game_dir));
-    }
-    default_game_dir()
-}
-
-pub fn mod_destination(game: &Path) -> PathBuf {
-    game.join("mods").join(MOD_FILE)
-}
-
-/// Copies the mod that this app carries into the mods folder of the game. Does nothing when it is already there.
-pub fn install_mod(game: &Path) -> Result<PathBuf> {
-    if !game.exists() {
-        return Err(err("mc_no_game"));
-    }
-    let dest = mod_destination(game);
-    if std::fs::read(&dest).is_ok_and(|b| b == MOD_JAR) {
-        return Ok(dest);
-    }
-    if let Some(parent) = dest.parent() {
-        std::fs::create_dir_all(parent)?;
-    }
-    std::fs::write(&dest, MOD_JAR)?;
-    Ok(dest)
-}
-
-/// Fabric profiles that the official launcher already has in this game folder.
-pub fn profiles(game: &Path) -> Vec<McProfile> {
-    let dir = game.join("versions");
-    let Ok(entries) = std::fs::read_dir(dir) else { return vec![] };
-    let mut found: Vec<(std::time::SystemTime, McProfile)> = vec![];
-    for entry in entries.flatten() {
-        let id = entry.file_name().to_string_lossy().into_owned();
-        if !valid_version_id(&id) {
-            continue;
-        }
-        let json = entry.path().join(format!("{id}.json"));
-        let Ok(text) = std::fs::read_to_string(&json) else { continue };
-        let Ok(v) = serde_json::from_str::<Value>(&text) else { continue };
-        let main = v["mainClass"].as_str().unwrap_or_default();
-        let inherits = v["inheritsFrom"].as_str().unwrap_or_default();
-        if inherits.is_empty()
-            || !(main.to_ascii_lowercase().contains("fabric") || id.to_ascii_lowercase().contains("fabric"))
-        {
-            continue;
-        }
-        let rest = id.strip_prefix("fabric-loader-").unwrap_or(&id);
-        let (loader, game_version) = match rest.split_once('-') {
-            Some((loader, version)) if loader.chars().next().is_some_and(|c| c.is_ascii_digit()) => {
-                (loader.to_owned(), version.to_owned())
-            }
-            _ => (String::new(), inherits.to_owned()),
-        };
-        let modified = std::fs::metadata(&json).and_then(|m| m.modified()).unwrap_or(std::time::UNIX_EPOCH);
-        found.push((modified, McProfile { id, game_version, loader }));
-    }
-    found.sort_by(|a, b| b.0.cmp(&a.0).then_with(|| a.1.id.cmp(&b.1.id)));
-    found.into_iter().map(|(_, p)| p).collect()
-}
-
-fn valid_version_id(s: &str) -> bool {
-    !s.is_empty()
-        && s.len() <= 80
-        && s.bytes().all(|b| b.is_ascii_alphanumeric() || b"._-+".contains(&b))
-        && s != "."
-        && s != ".."
-}
-
 fn check_id(s: &str) -> Result<&str> {
     if s.is_empty() || s.len() > 80 || !s.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-') {
         return Err(err("not_found"));
@@ -225,344 +108,18 @@ fn check_id(s: &str) -> Result<&str> {
     Ok(s)
 }
 
-// ── Version files and command line ──────────────────────────────────────────
-
-fn os_name() -> &'static str {
-    if cfg!(target_os = "windows") {
-        "windows"
-    } else if cfg!(target_os = "macos") {
-        "osx"
-    } else {
-        "linux"
-    }
-}
-
-fn os_arch() -> &'static str {
-    match std::env::consts::ARCH {
-        "x86_64" => "x86_64",
-        "x86" => "x86",
-        "aarch64" => "arm64",
-        _ => "",
-    }
-}
-
-/// Rules of a version file. All features (demo, custom resolution, quick play) are off.
-fn allowed(rules: Option<&Value>) -> bool {
-    let Some(Value::Array(list)) = rules else { return true };
-    let mut allow = false;
-    for rule in list {
-        let mut fits = true;
-        if let Some(os) = rule.get("os").filter(|v| v.is_object()) {
-            if let Some(name) = os["name"].as_str()
-                && name != os_name()
-            {
-                fits = false;
-            }
-            if let Some(arch) = os["arch"].as_str()
-                && arch != os_arch()
-            {
-                fits = false;
-            }
-            if let Some(version) = os["version"].as_str()
-                && !version.is_empty()
-            {
-                // Rules with a version pattern are rare and only matter on old systems. Fail closed.
-                fits = false;
-            }
-        }
-        if let Some(features) = rule.get("features").and_then(Value::as_object)
-            && features.values().any(|v| v.as_bool() == Some(true))
-        {
-            fits = false;
-        }
-        if fits {
-            allow = rule["action"].as_str() == Some("allow");
-        }
-    }
-    allow
-}
-
-/// `group:artifact:version[:classifier][@ext]` as a path below `libraries/`.
-pub fn maven_path(name: &str) -> Option<String> {
-    let (coords, ext) = match name.split_once('@') {
-        Some((c, e)) => (c, e),
-        None => (name, "jar"),
-    };
-    let parts: Vec<&str> = coords.split(':').collect();
-    if parts.len() < 3 || parts.len() > 4 || parts.iter().any(|p| p.is_empty()) {
-        return None;
-    }
-    if !parts.iter().all(|p| p.bytes().all(|b| b.is_ascii_alphanumeric() || b"._-+".contains(&b))) {
-        return None;
-    }
-    let (group, artifact, version) = (parts[0].replace('.', "/"), parts[1], parts[2]);
-    let classifier = parts.get(3).map_or(String::new(), |c| format!("-{c}"));
-    if !ext.bytes().all(|b| b.is_ascii_alphanumeric()) {
-        return None;
-    }
-    Some(format!("{group}/{artifact}/{version}/{artifact}-{version}{classifier}.{ext}"))
-}
-
-fn lib_path(lib: &Value) -> Option<String> {
-    if !allowed(lib.get("rules")) {
-        return None;
-    }
-    let name = lib["name"].as_str()?;
-    if let Some(path) = lib["downloads"]["artifact"]["path"].as_str()
-        && !path.contains("..")
-        && !path.starts_with('/')
-    {
-        return Some(path.to_owned());
-    }
-    // Fabric profiles carry only a name and a repository; the usual Maven layout gives the path.
-    maven_path(name)
-}
-
-fn substitute(arg: &str, vars: &HashMap<&str, String>) -> String {
-    let mut out = String::with_capacity(arg.len());
-    let mut rest = arg;
-    while let Some(start) = rest.find("${") {
-        out.push_str(&rest[..start]);
-        let tail = &rest[start + 2..];
-        let Some(end) = tail.find('}') else {
-            out.push_str(&rest[start..]);
-            return out;
-        };
-        let key = &tail[..end];
-        match vars.get(key) {
-            Some(value) => out.push_str(value),
-            None => {
-                out.push_str("${");
-                out.push_str(key);
-                out.push('}');
-            }
-        }
-        rest = &tail[end + 1..];
-    }
-    out.push_str(rest);
-    out
-}
-
-fn add_arguments(list: &Value, args: &mut Vec<String>, vars: &HashMap<&str, String>) {
-    match list {
-        Value::Array(items) => {
-            for item in items {
-                match item {
-                    Value::String(s) => args.push(substitute(s, vars)),
-                    Value::Object(o) => {
-                        if !allowed(o.get("rules")) {
-                            continue;
-                        }
-                        match &o["value"] {
-                            Value::String(s) => args.push(substitute(s, vars)),
-                            Value::Array(values) => {
-                                for v in values.iter().filter_map(Value::as_str) {
-                                    args.push(substitute(v, vars));
-                                }
-                            }
-                            _ => {}
-                        }
-                    }
-                    _ => {}
-                }
-            }
-        }
-        Value::String(s) => {
-            for part in s.split_whitespace() {
-                args.push(substitute(part, vars));
-            }
-        }
-        _ => {}
-    }
-}
-
 fn offline_uuid(name: &str) -> String {
     use sha2::{Digest, Sha256};
-    let digest = Sha256::digest(format!("OfflinePlayer:{name}").as_bytes());
     let mut b = [0u8; 16];
-    b.copy_from_slice(&digest[..16]);
+    b.copy_from_slice(&Sha256::digest(format!("OfflinePlayer:{name}").as_bytes())[..16]);
     b[6] = (b[6] & 0x0f) | 0x30;
     b[8] = (b[8] & 0x3f) | 0x80;
-    format!(
-        "{:02x}{:02x}{:02x}{:02x}-{:02x}{:02x}-{:02x}{:02x}-{:02x}{:02x}-{:02x}{:02x}{:02x}{:02x}{:02x}{:02x}",
-        b[0], b[1], b[2], b[3], b[4], b[5], b[6], b[7], b[8], b[9], b[10], b[11], b[12], b[13], b[14], b[15]
-    )
+    hex::encode(b)
 }
-
-/// Builds the Java command for an installed Fabric profile. No Microsoft login is involved; the account is an
-/// offline profile with the name from the settings.
-pub fn build_command(
-    game: &Path,
-    settings: &McSettings,
-    profile_id: Option<&str>,
-    address: &str,
-) -> Result<McCommand> {
-    let list = profiles(game);
-    if list.is_empty() {
-        return Err(err("mc_no_fabric"));
-    }
-    let chosen = match profile_id.filter(|p| !p.is_empty()) {
-        Some(wanted) => {
-            list.iter().find(|p| p.id == wanted).cloned().ok_or_else(|| err("mc_profile_missing"))?
-        }
-        None => list[0].clone(),
-    };
-    let profile_path = game.join("versions").join(&chosen.id).join(format!("{}.json", chosen.id));
-    let profile: Value = serde_json::from_str(&std::fs::read_to_string(&profile_path)?)?;
-    let base_id = profile["inheritsFrom"].as_str().unwrap_or(&chosen.id);
-    if !valid_version_id(base_id) {
-        return Err(err("mc_version_missing"));
-    }
-    let base_path = game.join("versions").join(base_id).join(format!("{base_id}.json"));
-    let base: Value =
-        serde_json::from_str(&std::fs::read_to_string(&base_path).map_err(|_| err("mc_version_missing"))?)?;
-    let main_class = profile["mainClass"]
-        .as_str()
-        .or(base["mainClass"].as_str())
-        .ok_or_else(|| err("mc_version_missing"))?;
-    let java = if settings.java.is_empty() {
-        match std::env::var("JAVA_HOME").ok().filter(|j| !j.is_empty()) {
-            Some(j) => {
-                let exe = if cfg!(windows) { "java.exe" } else { "java" };
-                Path::new(&j).join("bin").join(exe).to_string_lossy().into_owned()
-            }
-            None => "java".into(),
-        }
-    } else {
-        settings.java.clone()
-    };
-
-    let libs_dir = game.join("libraries");
-    let mut classpath: Vec<String> = vec![];
-    let mut seen = std::collections::HashSet::new();
-    let mut missing: Vec<String> = vec![];
-    for source in [&base, &profile] {
-        if let Some(libs) = source["libraries"].as_array() {
-            for lib in libs {
-                let Some(rel) = lib_path(lib) else { continue };
-                let full = libs_dir.join(&rel);
-                if !seen.insert(full.clone()) {
-                    continue;
-                }
-                if !full.is_file() {
-                    missing.push(rel);
-                    continue;
-                }
-                classpath.push(full.to_string_lossy().into_owned());
-            }
-        }
-    }
-    if !missing.is_empty() {
-        return Err(fail("mc_library_missing", missing.join(", ")));
-    }
-    let client_jar = game.join("versions").join(base_id).join(format!("{base_id}.jar"));
-    if !client_jar.is_file() {
-        return Err(err("mc_version_jar_missing"));
-    }
-    classpath.push(client_jar.to_string_lossy().into_owned());
-
-    let natives = game.join("versions").join(&chosen.id).join("natives");
-    std::fs::create_dir_all(&natives)?;
-    let assets = game.join("assets");
-    let asset_index = base["assetIndex"]["id"].as_str().or(base["assets"].as_str()).unwrap_or("legacy");
-    let path_sep = if cfg!(windows) { ";" } else { ":" };
-    let mut vars: HashMap<&str, String> = HashMap::new();
-    let game_string = game.to_string_lossy().into_owned();
-    for (k, v) in [
-        ("auth_player_name", settings.username.clone()),
-        ("version_name", chosen.id.clone()),
-        ("game_directory", game_string.clone()),
-        ("assets_root", assets.to_string_lossy().into_owned()),
-        ("assets_index_name", asset_index.to_owned()),
-        ("auth_uuid", offline_uuid(&settings.username)),
-        ("auth_access_token", "0".to_owned()),
-        ("clientid", String::new()),
-        ("auth_xuid", String::new()),
-        ("user_type", "legacy".to_owned()),
-        ("version_type", "Airlink".to_owned()),
-        ("user_properties", "{}".to_owned()),
-        ("launcher_name", "AirlinkDesktop".to_owned()),
-        ("launcher_version", env!("CARGO_PKG_VERSION").to_owned()),
-        ("natives_directory", natives.to_string_lossy().into_owned()),
-        ("library_directory", libs_dir.to_string_lossy().into_owned()),
-        ("classpath", classpath.join(path_sep)),
-        ("classpath_separator", path_sep.to_owned()),
-        ("quickPlayMultiplayer", address.to_owned()),
-    ] {
-        vars.insert(k, v);
-    }
-
-    let mut args: Vec<String> = vec![];
-    let min_mem = settings.memory_mb.min(512);
-    args.push(format!("-Xms{min_mem}m"));
-    args.push(format!("-Xmx{}m", settings.memory_mb));
-    if let Some(jvm) = base["arguments"].get("jvm") {
-        add_arguments(jvm, &mut args, &vars);
-    }
-    if let Some(jvm) = profile["arguments"].get("jvm") {
-        add_arguments(jvm, &mut args, &vars);
-    }
-    args.push(format!("-Djava.library.path={}", natives.to_string_lossy()));
-    args.push("-Dminecraft.launcher.brand=AirlinkDesktop".into());
-    args.push(format!("-Dminecraft.launcher.version={}", env!("CARGO_PKG_VERSION")));
-    args.push("-cp".into());
-    args.push(classpath.join(path_sep));
-    args.push(main_class.to_owned());
-
-    let mut game_args: Vec<String> = vec![];
-    let mut legacy: Vec<String> = vec![];
-    if let Some(arguments) = base["arguments"].get("game") {
-        add_arguments(arguments, &mut game_args, &vars);
-    } else if let Some(line) = base["minecraftArguments"].as_str() {
-        add_arguments(&Value::String(line.to_owned()), &mut legacy, &vars);
-    }
-    if let Some(arguments) = profile["arguments"].get("game") {
-        add_arguments(arguments, &mut game_args, &vars);
-    }
-    let mut joined = game_args;
-    joined.extend(legacy);
-    // Old argument sets have no version flags; new ones already carry them.
-    if !joined.iter().any(|a| a == "--version") {
-        joined.push("--version".into());
-        joined.push(chosen.id.clone());
-    }
-    if !joined.iter().any(|a| a == "--gameDir") {
-        joined.push("--gameDir".into());
-        joined.push(game_string.clone());
-    }
-    if !joined.iter().any(|a| a == "--assetsDir") {
-        joined.push("--assetsDir".into());
-        joined.push(assets.to_string_lossy().into_owned());
-    }
-    if !joined.iter().any(|a| a == "--assetIndex") {
-        joined.push("--assetIndex".into());
-        joined.push(asset_index.to_owned());
-    }
-    if !joined.iter().any(|a| a == "--username") {
-        joined.push("--username".into());
-        joined.push(settings.username.clone());
-    }
-    if !joined.iter().any(|a| a == "--uuid") {
-        joined.push("--uuid".into());
-        joined.push(vars["auth_uuid"].clone());
-    }
-    if !joined.iter().any(|a| a == "--accessToken") {
-        joined.push("--accessToken".into());
-        joined.push("0".into());
-    }
-    if !joined.iter().any(|a| a == "--userType") {
-        joined.push("--userType".into());
-        joined.push("legacy".into());
-    }
-    args.extend(joined);
-
-    Ok(McCommand {
-        program: java,
-        args,
-        dir: game.to_path_buf(),
-        profile: chosen.id,
-        game_version: chosen.game_version,
-    })
+/// The address goes into the command line of the game and comes from a panel, so only an address may pass.
+fn plain_address(a: &str) -> bool {
+    a.starts_with(|c: char| c.is_ascii_alphanumeric() || c == '[')
+        && a.bytes().all(|b| b.is_ascii_alphanumeric() || b".-_:[]".contains(&b))
 }
 
 // ── The local bridge for the mod ────────────────────────────────────────────
@@ -822,22 +379,12 @@ impl App {
     }
 
     pub async fn mc_status(self: &Arc<Self>) -> Value {
-        let settings = self.mc_settings();
-        let dir = game_dir(&settings);
-        let found = dir.as_ref().map(|d| profiles(d)).unwrap_or_default();
-        let mod_path = dir.as_ref().map(|d| mod_destination(d));
+        let account =
+            self.vault.read(|d| d.me.minecraft.as_ref().map(|a| a.name.clone())).unwrap_or_default();
         json!({
-            "settings": settings,
-            "gameDir": dir.as_ref().map(|d| d.to_string_lossy().into_owned()).unwrap_or_default(),
-            "gameDirExists": dir.as_ref().is_some_and(|d| d.join("versions").is_dir()),
-            "profiles": found,
-            "modInstalled": mod_path.as_ref().is_some_and(|p| p.is_file()),
-            "modPath": mod_path.as_ref().map(|p| p.to_string_lossy().into_owned()).unwrap_or_default(),
-            "modVersion": MOD_VERSION,
-            "bridgeRunning": lock(&self.bridge).as_ref().map(|b| b.url.clone()),
-            "bridgeFile": bridge_path(self).to_string_lossy(),
-            "gameRunning": self.mc_game_running(),
-            "logFile": launch_log(self).to_string_lossy(),
+            "settings": self.mc_settings(),
+            "account": account,
+            "canSignIn": !microsoft::APP.is_empty(),
         })
     }
 
@@ -857,6 +404,7 @@ impl App {
 
     /// Starts the bridge when the integration is on, and does nothing otherwise. Called when the vault opens.
     pub async fn mc_ensure_bridge(self: &Arc<Self>) -> Result<()> {
+        launcher::remove_old_mod();
         if self.mc_settings().enabled {
             self.mc_start_bridge().await?;
         } else {
@@ -898,114 +446,169 @@ impl App {
         self.mc_stop_bridge();
     }
 
-    pub fn mc_game_running(&self) -> bool {
-        let mut guard = lock(&self.mc_child);
-        let Some(child) = guard.as_mut() else { return false };
-        match child.try_wait() {
-            Ok(Some(_)) | Err(_) => {
-                *guard = None;
-                false
-            }
-            Ok(None) => true,
+    /// The version of the game that runs now
+    fn mc_running(&self) -> Option<String> {
+        let mut guard = lock(&self.mc_game);
+        if !matches!(guard.as_mut()?.child.try_wait(), Ok(None)) {
+            *guard = None;
+        }
+        guard.as_ref().map(|g| g.version.clone())
+    }
+
+    // ── Microsoft account ─────────────────────────────────────────────────
+    pub async fn mc_sign_in(&self) -> Result<microsoft::SignIn> {
+        self.vault.read(|_| ())?;
+        let s = microsoft::SignIn::start(microsoft::APP, Default::default()).await?;
+        if let Some(old) = lock(&self.mc_signing).replace(CancellationToken::new()) {
+            old.cancel();
+        }
+        Ok(s)
+    }
+    pub async fn mc_signed_in(&self, s: microsoft::SignIn, done: &str) -> Result<()> {
+        let stop = lock(&self.mc_signing).clone().ok_or_else(|| err("cancelled"))?;
+        let a = tokio::select! {
+            () = stop.cancelled() => return Err(err("cancelled")),
+            a = s.finish(done) => a?,
+        };
+        self.vault.change(|d| {
+            d.me.minecraft = Some(a);
+            Ok(())
+        })
+    }
+    pub fn mc_sign_out(&self) -> Result<()> {
+        self.vault.change(|d| {
+            d.me.minecraft = None;
+            Ok(())
+        })
+    }
+    async fn mc_player(&self) -> Result<Player> {
+        let Some(old) = self.vault.read(|d| d.me.minecraft.clone())? else {
+            let name = self.mc_settings().username;
+            return Ok(Player { uuid: offline_uuid(&name), name, token: "0".into(), microsoft: false });
+        };
+        let refresh = old.refresh.clone();
+        let a = microsoft::renew(old, microsoft::APP, &Default::default()).await?;
+        if a.refresh != refresh {
+            self.vault.change(|d| {
+                d.me.minecraft = Some(a.clone());
+                Ok(())
+            })?;
+        }
+        Ok(Player { name: a.name, uuid: a.uuid, token: a.access, microsoft: true })
+    }
+
+    // ── Starting the game ─────────────────────────────────────────────────
+    /// How far the download is, or nothing when none runs
+    pub fn mc_progress(&self) -> Value {
+        lock(&self.mc_work).as_ref().map_or(
+            Value::Null,
+            |w| json!({ "name": w.name, "done": w.done.load(Relaxed), "total": w.total.load(Relaxed) }),
+        )
+    }
+    /// Stops a download and a sign-in.
+    pub fn mc_cancel(&self) {
+        if let Some(w) = lock(&self.mc_work).as_ref() {
+            w.stop.cancel();
+        }
+        if let Some(s) = lock(&self.mc_signing).take() {
+            s.cancel();
         }
     }
 
-    pub fn mc_install_mod(self: &Arc<Self>) -> Result<Value> {
-        let settings = self.mc_settings();
-        let Some(game) = game_dir(&settings) else { return Err(err("mc_no_game")) };
-        let path = install_mod(&game)?;
-        Ok(json!({ "path": path.to_string_lossy() }))
-    }
-
-    // ── Joining from the desktop app ──────────────────────────────────────
-    /// Tells a running game, or the next start, to join this server. Also returns the address.
-    pub async fn mc_join(self: &Arc<Self>, panel: &str, server: &str) -> Result<Value> {
-        let target = self.mc_find_server(panel, server).await?;
-        lock(&self.pending_join).replace(target.clone());
-        Ok(json!({ "address": target.address, "running": self.mc_game_running(), "launched": false }))
-    }
-
-    async fn mc_find_server(&self, panel: &str, server: &str) -> Result<PendingJoin> {
+    async fn mc_find_server(&self, panel: &str, server: &str) -> Result<(PendingJoin, String)> {
         let list = self.mc_server_list().await?;
         for s in &list {
             if s["id"].as_str() == Some(server) && s["panel"].as_str() == Some(panel) {
                 let address = s["address"].as_str().unwrap_or_default();
-                if address.is_empty() {
+                if !plain_address(address) {
                     return Err(err("mc_no_address"));
                 }
-                return Ok(PendingJoin {
+                let join = PendingJoin {
                     panel: panel.to_owned(),
                     server: server.to_owned(),
                     name: s["name"].as_str().unwrap_or("Airlink server").to_owned(),
                     address: address.to_owned(),
-                });
+                };
+                return Ok((join, s["version"].as_str().unwrap_or_default().to_owned()));
             }
         }
         Err(err("not_minecraft"))
     }
 
-    /// Starts Minecraft with the bundled mod and joins the server, or asks a running game to join it.
+    /// Starts the version of the server and joins it, or asks the game that runs already to join.
+    #[cfg(target_os = "android")]
+    pub async fn mc_launch(self: &Arc<Self>, _panel: &str, _server: &str) -> Result<Value> {
+        Err(err("mc_desktop_only"))
+    }
+    #[cfg(not(target_os = "android"))]
     pub async fn mc_launch(self: &Arc<Self>, panel: &str, server: &str) -> Result<Value> {
-        #[cfg(target_os = "android")]
-        {
-            let _ = (panel, server);
-            return Err(err("mc_desktop_only"));
+        if !self.mc_settings().enabled {
+            return Err(err("mc_off"));
         }
-        #[cfg(not(target_os = "android"))]
+        let work = Arc::new(Work { name: "Minecraft".into(), ..Default::default() });
         {
-            let settings = self.mc_settings();
-            if !settings.enabled {
-                return Err(err("mc_off"));
+            let mut now = lock(&self.mc_work);
+            if now.is_some() {
+                return Err(err("mc_busy"));
             }
-            let target = self.mc_find_server(panel, server).await?;
-            self.mc_start_bridge().await?;
-            if self.mc_game_running() {
-                lock(&self.pending_join).replace(target);
-                return Ok(json!({ "launched": false, "running": true, "sent": true }));
+            *now = Some(work.clone());
+        }
+        let _busy = Busy(&self.mc_work);
+        tokio::select! {
+            () = work.stop.cancelled() => Err(err("cancelled")),
+            r = self.mc_start(panel, server, &work) => r,
+        }
+    }
+    #[cfg(not(target_os = "android"))]
+    async fn mc_start(self: &Arc<Self>, panel: &str, server: &str, work: &Work) -> Result<Value> {
+        let (target, version) = self.mc_find_server(panel, server).await?;
+        self.mc_start_bridge().await?;
+        if let Some(running) = self.mc_running() {
+            // Only the mod can join from outside, and only a server of the same version.
+            if running != launcher::MOD_GAME || !version.contains(launcher::MOD_GAME) {
+                return Err(err("mc_running"));
             }
-            let Some(game) = game_dir(&settings) else { return Err(err("mc_no_game")) };
-            if !game.is_dir() {
-                return Err(err("mc_no_game"));
-            }
-            let profiles = profiles(&game);
-            let profile = match settings.version_id.as_str() {
-                "" => profiles.first().cloned().ok_or_else(|| err("mc_no_fabric"))?,
-                wanted => profiles
-                    .iter()
-                    .find(|p| p.id == wanted)
-                    .cloned()
-                    .ok_or_else(|| err("mc_profile_missing"))?,
-            };
-            install_mod(&game)?;
-            let command = build_command(&game, &settings, Some(&profile.id), &target.address)?;
-            std::fs::create_dir_all(&self.data)?;
-            let log = std::fs::File::create(launch_log(self))?;
-            let log_err = log.try_clone()?;
-            let mut process = std::process::Command::new(&command.program);
-            process
-                .args(&command.args)
-                .current_dir(&command.dir)
-                .stdin(Stdio::null())
-                .stdout(Stdio::from(log))
-                .stderr(Stdio::from(log_err));
-            #[cfg(windows)]
-            {
-                use std::os::windows::process::CommandExt;
-                const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-                process.creation_flags(CREATE_NO_WINDOW);
-            }
-            let child = process.spawn().map_err(|e| fail("mc_java_missing", e))?;
-            lock(&self.mc_child).replace(child);
             lock(&self.pending_join).replace(target);
-            Ok(json!({
-                "launched": true,
-                "running": true,
-                "sent": true,
-                "profile": command.profile,
-                "gameVersion": command.game_version,
-                "log": launch_log(self).to_string_lossy(),
-            }))
+            return Ok(json!({ "launched": false }));
         }
+        let player = self.mc_player().await?;
+        let memory = self.mc_settings().memory_mb;
+        let launcher = Launcher::new(self.data.join("minecraft"))?;
+        let bridge = bridge_path(self);
+        let (command, version) =
+            launcher.prepare(&version, &target.address, memory, &player, &bridge, work).await?;
+        lock(&self.pending_join).take();
+        let log = std::fs::File::create(launch_log(self))?;
+        let mut process = std::process::Command::new(&command.program);
+        process
+            .args(&command.args)
+            .current_dir(&command.dir)
+            .stdin(Stdio::null())
+            .stderr(Stdio::from(log.try_clone()?))
+            .stdout(Stdio::from(log));
+        // Libraries of the AppImage do not fit the game.
+        for name in ["LD_LIBRARY_PATH", "LD_PRELOAD"] {
+            process.env_remove(name);
+        }
+        #[cfg(windows)]
+        {
+            use std::os::windows::process::CommandExt;
+            const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+            process.creation_flags(CREATE_NO_WINDOW);
+        }
+        let mut child = process.spawn().map_err(|e| fail("mc_java_missing", e))?;
+        // Whatever is wrong with the start shows in the first seconds.
+        for _ in 0..24 {
+            tokio::time::sleep(Duration::from_millis(500)).await;
+            if let Some(end) = child.try_wait()? {
+                if end.success() {
+                    break;
+                }
+                return Err(fail("mc_crashed", launcher::last_words(&launch_log(self))));
+            }
+        }
+        lock(&self.mc_game).replace(Game { child, version: version.clone() });
+        Ok(json!({ "launched": true, "version": version }))
     }
 
     /// The Minecraft servers of all connected panels. Servers that the panel does not recognize as Minecraft are
@@ -1180,141 +783,24 @@ mod tests {
     use super::*;
 
     #[test]
-    fn maven_names() {
-        assert_eq!(maven_path("org.ow2.asm:asm:9.7.1").unwrap(), "org/ow2/asm/asm/9.7.1/asm-9.7.1.jar");
-        assert_eq!(
-            maven_path("org.lwjgl:lwjgl:3.3.3:natives-windows").unwrap(),
-            "org/lwjgl/lwjgl/3.3.3/lwjgl-3.3.3-natives-windows.jar"
-        );
-        assert_eq!(
-            maven_path("net.fabricmc:intermediary:1.21.4@zip").unwrap(),
-            "net/fabricmc/intermediary/1.21.4/intermediary-1.21.4.zip"
-        );
-        assert!(maven_path("a:b").is_none());
-        assert!(maven_path("a:../b:1").is_none());
-    }
-
-    #[test]
-    fn rules_follow_the_system() {
-        let this_os = os_name();
-        let mut rule = json!([{ "action": "allow", "os": { "name": "windows" } }]);
-        assert_eq!(allowed(Some(&rule)), this_os == "windows");
-        rule = json!([{ "action": "allow" }, { "action": "disallow", "os": { "name": this_os } }]);
-        assert!(!allowed(Some(&rule)));
-        let feature = json!([{ "action": "allow", "features": { "is_demo_user": true } }]);
-        assert!(!allowed(Some(&feature)));
-        assert!(allowed(None));
-    }
-
-    #[test]
-    fn arguments_are_filled() {
-        let mut vars = HashMap::new();
-        vars.insert("auth_player_name", "Noah".to_owned());
-        vars.insert("version_name", "fabric".to_owned());
-        let mut args = vec![];
-        add_arguments(
-            &json!([
-                "--username", "${auth_player_name}",
-                { "rules": [{ "action": "allow", "features": { "is_demo_user": true } }], "value": "--demo" },
-                { "rules": [{ "action": "allow" }], "value": ["--version", "${version_name}"] }
-            ]),
-            &mut args,
-            &vars,
-        );
-        assert_eq!(args, ["--username", "Noah", "--version", "fabric"]);
-    }
-
-    fn fake_game() -> tempfile::TempDir {
-        let dir = tempfile::tempdir().unwrap();
-        let game = dir.path();
-        let fabric = game.join("versions/fabric-loader-0.16.0-1.21.4");
-        let vanilla = game.join("versions/1.21.4");
-        std::fs::create_dir_all(fabric.join("natives")).unwrap();
-        std::fs::create_dir_all(&vanilla).unwrap();
-        std::fs::create_dir_all(game.join("libraries/com/example/lib/1.0")).unwrap();
-        std::fs::write(game.join("libraries/com/example/lib/1.0/lib-1.0.jar"), b"x").unwrap();
-        std::fs::write(vanilla.join("1.21.4.jar"), b"jar").unwrap();
-        std::fs::write(
-            vanilla.join("1.21.4.json"),
-            json!({
-                "mainClass": "net.minecraft.client.main.Main",
-                "assets": "19",
-                "assetIndex": { "id": "19" },
-                "arguments": {
-                    "jvm": ["-Djava.library.path=${natives_directory}", { "rules": [{"action":"allow","os":{"name":"osx"}}], "value": "-XstartOnFirstThread" }],
-                    "game": ["--username", "${auth_player_name}", "--version", "${version_name}", "--gameDir", "${game_directory}", "--assetsDir", "${assets_root}", "--assetIndex", "${assets_index_name}", "--uuid", "${auth_uuid}", "--accessToken", "${auth_access_token}", "--userType", "${user_type}", "--versionType", "${version_type}"]
-                },
-                "libraries": [
-                    { "name": "com.example:lib:1.0" },
-                    { "name": "com.example:other:1.0", "rules": [{ "action": "disallow", "os": { "name": os_name() } }] }
-                ]
-            }).to_string(),
-        )
-        .unwrap();
-        std::fs::write(
-            fabric.join("fabric-loader-0.16.0-1.21.4.json"),
-            json!({
-                "id": "fabric-loader-0.16.0-1.21.4",
-                "inheritsFrom": "1.21.4",
-                "mainClass": "net.fabricmc.loader.impl.launch.knot.KnotClient",
-                "arguments": { "jvm": ["-DFabricMcEmu= net.minecraft.client.main.Main "], "game": [] },
-                "libraries": []
-            })
-            .to_string(),
-        )
-        .unwrap();
-        dir
-    }
-
-    #[test]
-    fn launch_command_for_a_fabric_profile() {
-        let dir = fake_game();
-        let mut s =
-            McSettings { enabled: true, username: "Noah_1".into(), memory_mb: 3072, ..Default::default() };
-        let cmd = build_command(dir.path(), &s, None, "mc.example.com:25565").unwrap();
-        assert_eq!(cmd.profile, "fabric-loader-0.16.0-1.21.4");
-        assert_eq!(cmd.game_version, "1.21.4");
-        assert!(cmd.args.contains(&"-Xmx3072m".to_owned()));
-        assert!(cmd.args.iter().any(|a| a == "net.fabricmc.loader.impl.launch.knot.KnotClient"));
-        let user = cmd.args.windows(2).find(|w| w[0] == "--username").unwrap();
-        assert_eq!(user[1], "Noah_1");
-        let cp = cmd.args.iter().position(|a| a == "-cp").unwrap();
-        assert!(cmd.args[cp + 1].contains("lib-1.0.jar") && cmd.args[cp + 1].contains("1.21.4.jar"));
-        assert!(!cmd.args[cp + 1].contains("other-1.0.jar"));
-        // No fake Microsoft login: offline account.
-        assert!(cmd.args.windows(2).any(|w| w[0] == "--accessToken" && w[1] == "0"));
-        // A missing profile is an error, not a silent other version.
-        s.version_id = "nope".into();
-        assert!(
-            build_command(dir.path(), &s, Some(&s.version_id), "x:1").unwrap_err().is("mc_profile_missing")
-        );
-        let empty = tempfile::tempdir().unwrap();
-        assert!(build_command(empty.path(), &s, None, "x:1").unwrap_err().is("mc_no_fabric"));
-        assert!(profiles(empty.path()).is_empty());
-    }
-
-    #[test]
-    fn bundled_mod_is_a_fabric_jar_and_is_copied_once() {
-        assert!(MOD_JAR.len() > 10_000 && MOD_JAR.starts_with(b"PK"));
-        let dir = tempfile::tempdir().unwrap();
-        let dest = install_mod(dir.path()).unwrap();
-        assert_eq!(std::fs::read(&dest).unwrap(), MOD_JAR);
-        // A second call keeps the file and reports success.
-        assert_eq!(install_mod(dir.path()).unwrap(), dest);
-        assert!(install_mod(&dir.path().join("missing")).unwrap_err().is("mc_no_game"));
-    }
-
-    #[test]
     fn settings_are_cleaned() {
-        let s = clean_settings(McSettings {
-            username: "bad name!".into(),
-            memory_mb: 1,
-            game_dir: "  /games/mc  ".into(),
-            ..Default::default()
-        });
-        assert_eq!(s.username, "Player");
-        assert_eq!(s.memory_mb, 512);
-        assert_eq!(s.game_dir, "/games/mc");
+        let s =
+            clean_settings(McSettings { username: "bad name!".into(), memory_mb: 1, ..Default::default() });
+        assert_eq!((s.username.as_str(), s.memory_mb), ("Player", 512));
+        // Settings of earlier versions had more in them.
+        let old =
+            r#"{"enabled":true,"gameDir":"C:/x","versionId":"","java":"","username":"Noah","memoryMb":4096}"#;
+        let s: McSettings = serde_json::from_str(old).unwrap();
+        assert_eq!((s.enabled, s.username.as_str(), s.memory_mb), (true, "Noah", 4096));
+    }
+    #[test]
+    fn only_addresses_reach_the_command_line() {
+        for ok in ["1.2.3.4:25565", "[2001:db8::1]:25565", "mc.example-1.com:1"] {
+            assert!(plain_address(ok), "{ok}");
+        }
+        for bad in ["", "--demo", "a b:1", "a;b:1", "-x:1"] {
+            assert!(!plain_address(bad), "{bad}");
+        }
     }
 
     struct Mock;

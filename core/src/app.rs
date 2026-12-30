@@ -42,8 +42,10 @@ pub struct App {
     pub(crate) bridge: Mutex<Option<crate::minecraft::Bridge>>,
     /// A server that the game should join next, from the launcher or a right click on Connect.
     pub(crate) pending_join: Mutex<Option<crate::minecraft::PendingJoin>>,
-    /// The Minecraft process that the launcher started, so a second click joins it instead of starting another.
-    pub(crate) mc_child: Mutex<Option<std::process::Child>>,
+    /// The game that runs, so a second click joins with it instead of starting another.
+    pub(crate) mc_game: Mutex<Option<crate::minecraft::Game>>,
+    pub(crate) mc_work: Mutex<Option<Arc<crate::launcher::Work>>>,
+    pub(crate) mc_signing: Mutex<Option<CancellationToken>>,
     sftp: Mutex<HashMap<String, SftpSlot>>,
     panels: Mutex<HashMap<String, Arc<Client>>>,
     linking: Mutex<Option<CancellationToken>>,
@@ -180,7 +182,9 @@ impl App {
                 data: data_dir,
                 bridge: Mutex::default(),
                 pending_join: Mutex::default(),
-                mc_child: Mutex::default(),
+                mc_game: Mutex::default(),
+                mc_work: Mutex::default(),
+                mc_signing: Mutex::default(),
                 vault,
                 asker,
                 ssh,
