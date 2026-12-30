@@ -13,6 +13,8 @@ export interface Local {
   editor: string
   /** Load and install new versions without being asked */
   updates: boolean
+  /** The folder a panel's server, website or machine is filed under, by `panelId:thingKey`. Empty is none. */
+  folders: Record<string, string>
 }
 const KEY = 'airlink.desktop'
 const defaults: Local = {
@@ -25,6 +27,7 @@ const defaults: Local = {
   places: true,
   editor: '',
   updates: true,
+  folders: {},
 }
 const read = (): Local => {
   try {

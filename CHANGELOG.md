@@ -8,6 +8,7 @@
 - Adding a host takes one step now, like in Termius: the plus button opens the host form straight away. The SSH key moved under Advanced
 - Connecting a panel, entering a code, and importing from OpenSSH or Termius all live in Settings now, so adding a plain host stays quick
 - Hosts from your own Termius on this computer can be brought in. On a fresh install the app offers it when it sees hosts in Termius or OpenSSH
+- Put anything into a folder and sort it as you like. A folder can hold SSH hosts and the servers, websites and machines of a panel together, with no fixed separation. Use "Move to folder" on a host or a thing
 
 ## [0.5.2]
 

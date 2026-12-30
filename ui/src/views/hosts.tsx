@@ -1,6 +1,7 @@
 import {
   ExternalLink,
   Folder,
+  FolderInput,
   MonitorPlay,
   Plus,
   RotateCw,
@@ -19,6 +20,7 @@ import { connecting } from '../lib/links.ts'
 import { inPanel, localShell, machine, screen, serial, shell } from '../lib/open.ts'
 import { goPage } from '../lib/page.ts'
 import { isPhone, useNarrow } from '../lib/phone.ts'
+import { getLocal, setLocal, useLocal } from '../lib/prefs.ts'
 import { stateOf } from '../lib/state.ts'
 import { tabs } from '../lib/tabs.ts'
 import { type Kind, loadOf, type Thing, ThingIcon, useThings } from '../lib/things.tsx'
@@ -63,6 +65,22 @@ const asInput = (h?: Partial<Host>): HostInput => ({
   startup: h?.startup ?? '',
   favorite: h?.favorite ?? false,
 })
+/** The folder a thing is filed under. SSH hosts keep it in the synced vault; a panel's things keep it on this
+ *  computer, since they live on the panel and come and go. Empty means no folder. */
+const thingFolder = (x: Thing, folders: Record<string, string>) =>
+  x.kind === 'host' ? x.host.group : (folders[`${x.panel.id}:${x.key}`] ?? '')
+const setFolder = async (x: Thing, name: string) => {
+  const g = name.trim()
+  if (x.kind === 'host') {
+    await change('host_save', { host: { ...asInput(x.host), group: g } })
+  } else {
+    const key = `${x.panel.id}:${x.key}`
+    const folders = { ...getLocal().folders }
+    if (g) folders[key] = g
+    else delete folders[key]
+    setLocal({ folders })
+  }
+}
 /** `user@host:port` or `ssh user@host -p port`, also with an IPv6 address in brackets. */
 export function parseTarget(s: string): { user: string; address: string; port: number } | null {
   const p = /\s-p\s*(\d{1,5})(?=\s|$)/.exec(s)
@@ -87,9 +105,11 @@ export function Hosts() {
   const s = saved.use()
   const o = overviews.use()
   const all = useThings()
+  const l = useLocal()
   const [query, setQuery] = useState('')
   const [only, setOnly] = useState<Filter>('all')
   const [edit, setEdit] = useState<Partial<Host> | null>(null)
+  const [moving, setMoving] = useState<Thing | null>(null)
   const open = tabs.use().current === null
   // Fresh while somebody looks at it, quiet otherwise
   useEffect(() => {
@@ -113,13 +133,18 @@ export function Hosts() {
   const quick = q.includes('@') || q.startsWith('ssh') ? parseTarget(query) : null
   const hosts = shown.filter((x) => x.kind === 'host')
   const favorites = hosts.filter((x) => x.host.favorite)
-  const groups = [...new Set(hosts.map((x) => x.host.group))].sort((a, b) =>
-    a && b ? a.localeCompare(b) : a ? -1 : 1,
-  )
+  const folderOf = (x: Thing) => thingFolder(x, l.folders)
+  // Everything with a folder, SSH host or Airlink thing, so a folder can hold both.
+  const filed = shown.filter((x) => folderOf(x) && !(x.kind === 'host' && x.host.favorite))
+  const named = [...new Set(filed.map(folderOf))].sort((a, b) => a.localeCompare(b))
+  const unfiledHosts = hosts
+    .filter((x) => !x.host.group && !x.host.favorite)
+    .sort((a, b) => a.name.localeCompare(b.name))
+  const byName = (a: Thing, b: Thing) => a.name.localeCompare(b.name)
   const cards = (list: Thing[]) => (
     <div className="grid grid-cols-[repeat(auto-fill,minmax(min(330px,100%),1fr))] gap-3">
       {list.map((x) => (
-        <Card key={x.key} x={x} edit={setEdit} />
+        <Card key={x.key} x={x} edit={setEdit} move={setMoving} />
       ))}
     </div>
   )
@@ -230,21 +255,16 @@ export function Hosts() {
       ) : (
         <div className="grid gap-7">
           {favorites.length > 0 && <Group title={t('Favorites')}>{cards(favorites)}</Group>}
-          {groups.map((g) => {
-            const list = hosts
-              .filter((x) => x.host.group === g && !x.host.favorite)
-              .sort((a, b) => a.name.localeCompare(b.name))
-            return (
-              list.length > 0 && (
-                <Group key={g} title={g || t('SSH hosts')}>
-                  {cards(list)}
-                </Group>
-              )
-            )
-          })}
+          {named.map((g) => (
+            <Group key={g} title={g}>
+              {cards(filed.filter((x) => folderOf(x) === g).sort(byName))}
+            </Group>
+          ))}
+          {unfiledHosts.length > 0 && <Group title={t('SSH hosts')}>{cards(unfiledHosts)}</Group>}
           {(filter === 'all' || filter !== 'host') &&
             s.panels.map((p) => {
-              const mine = shown.filter((x) => x.kind !== 'host' && x.panel.id === p.id)
+              // Only what is not already in a folder; filed things show above, mixed with the rest.
+              const mine = shown.filter((x) => x.kind !== 'host' && x.panel.id === p.id && !folderOf(x))
               const state = o[p.id]
               if (!mine.length && (q || filter !== 'all') && !state?.error) return null
               return (
@@ -273,6 +293,15 @@ export function Hosts() {
         </div>
       )}
       {edit && <HostDialog host={edit} close={() => setEdit(null)} />}
+      {moving && (
+        <MoveDialog
+          x={moving}
+          folders={[
+            ...new Set([...s.hosts.map((h) => h.group), ...Object.values(l.folders)].filter(Boolean)),
+          ].sort((a, b) => a.localeCompare(b))}
+          close={() => setMoving(null)}
+        />
+      )}
     </>
   )
 }
@@ -338,9 +367,16 @@ function PanelHead({ p }: { p: Panel }) {
 }
 const machineState = (v: Vm) =>
   v.suspended ? 'suspended' : !v.node.online ? 'unknown' : v.status === 'ready' ? v.state : v.status
-function Card({ x, edit }: { x: Thing; edit: (h: Partial<Host>) => void }) {
+function Card({ x, edit, move }: { x: Thing; edit: (h: Partial<Host>) => void; move: (x: Thing) => void }) {
   // Files dropped on a server go into its folder. For the others, waiting opens their files.
   const narrow = useNarrow()
+  const folders = useLocal().folders
+  const inFolder = thingFolder(x, folders)
+  const moveItem: MenuItem = {
+    label: inFolder ? t('Move to another folder') : t('Move to folder'),
+    icon: <FolderInput />,
+    onClick: () => move(x),
+  }
   const target = x.kind === 'server' || x.kind === 'site' ? { place: x.place!, dir: '/' } : null
   const ref = useDrop({ into: () => target, rest: () => x.ways[1].run(false) })
   const state =
@@ -364,10 +400,11 @@ function Card({ x, edit }: { x: Thing; edit: (h: Partial<Host>) => void }) {
   ]
   const items: (MenuItem | '-')[] =
     x.kind === 'host'
-      ? [...ways, '-', ...hostItems(x.host, edit)]
+      ? [...ways, '-', moveItem, ...hostItems(x.host, edit)]
       : x.kind === 'vm'
         ? [
             ...ways,
+            moveItem,
             {
               label: t('Screen'),
               icon: <MonitorPlay />,
@@ -395,6 +432,7 @@ function Card({ x, edit }: { x: Thing; edit: (h: Partial<Host>) => void }) {
           ]
         : [
             ...ways,
+            moveItem,
             '-',
             {
               label: t('Open in the browser'),
@@ -592,6 +630,31 @@ export function HostDialog({ host, close }: { host: Partial<Host>; close: () => 
             {t('Advanced')}
           </button>
         )}
+      </Form>
+    </Dialog>
+  )
+}
+/** Puts a host or a panel's thing into a folder, or takes it out. Folders can hold both kinds together. */
+function MoveDialog({ x, folders, close }: { x: Thing; folders: string[]; close: () => void }) {
+  const [name, setName] = useState(() => thingFolder(x, getLocal().folders))
+  return (
+    <Dialog open onClose={close} title={t('Move to folder')} description={x.name}>
+      <Form
+        submit={t('Move')}
+        cancel={close}
+        onSubmit={async () => {
+          await setFolder(x, name)
+          close()
+        }}
+      >
+        <Field label={t('Folder')} hint={t('Type a new name or pick one. Empty takes it out of its folder.')}>
+          <Input autoFocus list="folder-names" value={name} onChange={(e) => setName(e.target.value)} />
+        </Field>
+        <datalist id="folder-names">
+          {folders.map((g) => (
+            <option key={g} value={g} />
+          ))}
+        </datalist>
       </Form>
     </Dialog>
   )
