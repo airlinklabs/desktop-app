@@ -7,6 +7,7 @@ pub mod files;
 pub mod forward;
 pub mod keys;
 pub mod links;
+pub mod minecraft;
 pub mod panel;
 pub mod pass;
 pub mod peers;

@@ -4,6 +4,7 @@ import {
   ExternalLink,
   Folder,
   FolderInput,
+  Gamepad2,
   Import,
   KeySquare,
   MonitorPlay,
@@ -28,6 +29,7 @@ import { carry } from '../lib/dock.ts'
 import { useDrop } from '../lib/drag.ts'
 import { call, codeOf, type Host, type HostInput, type Panel, type Vm } from '../lib/ipc.ts'
 import { code, connecting } from '../lib/links.ts'
+import { connectMc, mcServers } from '../lib/minecraft.ts'
 import { inPanel, localShell, machine, screen, serial, shell, vmShell } from '../lib/open.ts'
 import { goPage } from '../lib/page.ts'
 import { isPhone, useNarrow } from '../lib/phone.ts'
@@ -600,6 +602,8 @@ function Card({
   const on = chosen.includes(x)
   // Files dropped on a server go into its folder. For the others, waiting opens their files.
   const narrow = useNarrow()
+  const allMc = mcServers.use()
+  const mc = x.kind === 'server' ? allMc.find((s) => s.panel === x.panel.id && s.id === x.key) : undefined
   const folders = useLocal().folders
   const inFolder = thingFolder(x, folders)
   const moveItem: MenuItem = {
@@ -671,6 +675,15 @@ function Card({
           ]
         : [
             ...ways,
+            ...(mc
+              ? [
+                  {
+                    label: t('Connect with Minecraft'),
+                    icon: <Gamepad2 />,
+                    onClick: () => void connectMc(mc.panel, mc.id, mc.name),
+                  },
+                ]
+              : []),
             moveItem,
             '-',
             {

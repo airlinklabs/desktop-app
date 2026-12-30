@@ -5,6 +5,28 @@ import { msg, t } from './i18n.ts'
 /** What went wrong and what to do next, for every code the panel or a node can send. */
 const texts: Record<string, string> = {
   demo_unavailable: msg('The demo cannot do this. It works on a real panel.'),
+  panel_error: msg('The panel refused this request.'),
+  invalid_action: msg('This action is not allowed.'),
+  vault_locked: msg('Open the vault first.'),
+  mc_off: msg('Minecraft integration is off. Turn it on in the Minecraft page.'),
+  mc_no_game: msg('The Minecraft folder was not found. Set it in the Minecraft page.'),
+  mc_no_fabric: msg(
+    'No Fabric profile was found. Install Fabric for Minecraft 1.21.4 with the official launcher first.',
+  ),
+  mc_profile_missing: msg('The chosen Fabric profile is not in the Minecraft folder anymore.'),
+  mc_version_missing: msg('The Minecraft version file of this Fabric profile is missing.'),
+  mc_version_jar_missing: msg(
+    'The Minecraft version jar is missing. Start this version once with the official launcher.',
+  ),
+  mc_library_missing: msg(
+    'Some libraries of this version are missing. Start it once with the official launcher.',
+  ),
+  mc_java_missing: msg(
+    'Java could not be started. Install Java 21 or set the Java program in the Minecraft settings.',
+  ),
+  mc_bridge: msg('The local bridge for Minecraft could not start.'),
+  mc_desktop_only: msg('The Minecraft launcher works on computers, not on phones.'),
+  mc_no_address: msg('This server has no address to join yet.'),
   offline: msg('The panel cannot be reached. Check your connection.'),
   panel_unavailable: msg('The panel is restarting or not running. Try again in a moment.'),
   internal: msg(

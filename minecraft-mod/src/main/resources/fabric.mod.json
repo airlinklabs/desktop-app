@@ -1,0 +1,25 @@
+{
+  "schemaVersion": 1,
+  "id": "airlink",
+  "version": "${version}",
+  "name": "Airlink Client",
+  "description": "Shows the Minecraft servers of your Airlink panel in the server list. Join them from the Airlink desktop app, and manage console, power and players without leaving the game.",
+  "authors": ["Airlink"],
+  "license": "MIT",
+  "environment": "client",
+  "entrypoints": {
+    "client": ["dev.airlink.client.AirlinkClient"]
+  },
+  "mixins": [
+    {
+      "config": "airlink.client.mixins.json",
+      "environment": "client"
+    }
+  ],
+  "depends": {
+    "fabricloader": ">=0.16.0",
+    "minecraft": "~1.21.4",
+    "java": ">=21",
+    "fabric-api": "*"
+  }
+}

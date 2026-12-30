@@ -36,6 +36,14 @@ pub struct App {
     pub forwards: Arc<Forwards>,
     /// Copies of remote files that are open in other programs.
     cache: PathBuf,
+    /// Data folder of this profile, also used for the Minecraft settings and the bridge file.
+    pub(crate) data: PathBuf,
+    /// Local bridge for the Minecraft mod, while the integration is on.
+    pub(crate) bridge: Mutex<Option<crate::minecraft::Bridge>>,
+    /// A server that the game should join next, from the launcher or a right click on Connect.
+    pub(crate) pending_join: Mutex<Option<crate::minecraft::PendingJoin>>,
+    /// The Minecraft process that the launcher started, so a second click joins it instead of starting another.
+    pub(crate) mc_child: Mutex<Option<std::process::Child>>,
     sftp: Mutex<HashMap<String, SftpSlot>>,
     panels: Mutex<HashMap<String, Arc<Client>>>,
     linking: Mutex<Option<CancellationToken>>,
@@ -143,6 +151,7 @@ pub fn harmless(name: &str) -> bool {
 impl App {
     pub fn new(data: PathBuf, cache: PathBuf, store: Box<dyn KeyStore>, emit: Emit) -> Arc<Self> {
         let vault = Arc::new(Vault::new(data.join("vault.json"), store));
+        let data_dir = data.clone();
         // Left behind by an app that was ended the hard way
         let _ = std::fs::remove_dir_all(&cache);
         Arc::new_cyclic(|app: &std::sync::Weak<Self>| {
@@ -168,6 +177,10 @@ impl App {
                 linking: Mutex::default(),
                 links: Mutex::default(),
                 cache,
+                data: data_dir,
+                bridge: Mutex::default(),
+                pending_join: Mutex::default(),
+                mc_child: Mutex::default(),
                 vault,
                 asker,
                 ssh,
@@ -221,11 +234,13 @@ impl App {
     }
     /// Closes everything that was opened with the vault, then the vault.
     pub async fn lock_vault(&self) -> Result<()> {
+        self.mc_shutdown();
         self.vault.close()?;
         self.disconnect().await;
         Ok(())
     }
     pub async fn disconnect(&self) {
+        self.mc_shutdown();
         self.peers.stop().await;
         self.forwards.stop_all();
         self.sessions.close_all();
@@ -705,6 +720,7 @@ impl App {
     }
     /// Removes the copies of remote files when the app ends.
     pub fn clean(&self) {
+        self.mc_shutdown();
         let _ = std::fs::remove_dir_all(&self.cache);
     }
     fn scratch(&self) -> Result<String> {

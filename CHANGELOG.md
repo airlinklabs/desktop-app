@@ -8,6 +8,7 @@
 - Closing the window leaves the app running in the tray, so connections stay open. Settings can turn this off
 - The first start offers every way to begin: connect a panel, add a host, import from OpenSSH or enter a code
 - The app has an opinion when you open Termius. Settings can silence it
+- Minecraft, optional: the app lists your Airlink Minecraft servers and starts the game with a Fabric mod that joins them
 - Settings are sorted into sections, with every option in a row of its own
 - The window no longer turns black after something is opened with the plus button. An error in one tab now stays in that tab
 - Letters in terminals are no longer broken after switching tabs, and a terminal is not black for a moment when many are open
