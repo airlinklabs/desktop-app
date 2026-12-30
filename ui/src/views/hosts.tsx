@@ -3,15 +3,20 @@ import {
   Folder,
   FolderInput,
   MonitorPlay,
+  Play,
   Plus,
   RotateCw,
   Search,
   Share2,
+  Square,
   SquareCode,
   SquareTerminal,
   Star,
+  Trash2,
+  X,
 } from 'lucide-react'
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
+import { Frame } from '../lib/box.tsx'
 import { change, hostName, loadPanel, overviews, saved } from '../lib/core.ts'
 import { carry } from '../lib/dock.ts'
 import { useDrop } from '../lib/drag.ts'
@@ -21,7 +26,7 @@ import { inPanel, localShell, machine, screen, serial, shell, vmShell } from '..
 import { goPage } from '../lib/page.ts'
 import { isPhone, useNarrow } from '../lib/phone.ts'
 import { getLocal, setLocal, useLocal } from '../lib/prefs.ts'
-import { stateOf } from '../lib/state.ts'
+import { isOn, stateOf } from '../lib/state.ts'
 import { tabs } from '../lib/tabs.ts'
 import { type Kind, loadOf, type Thing, ThingIcon, useThings } from '../lib/things.tsx'
 import { t } from '../panel/lib/i18n.ts'
@@ -30,6 +35,7 @@ import {
   Button,
   Checkbox,
   ContextMenu,
+  clsx,
   confirm,
   Dialog,
   EmptyState,
@@ -49,7 +55,7 @@ import {
   Skeleton,
   Textarea,
 } from '../panel/ui/core.tsx'
-import { Power, powerItems } from '../panes/console.tsx'
+import { Power, powerAll, powerItems } from '../panes/console.tsx'
 import { sharing } from './codes.tsx'
 
 const asInput = (h?: Partial<Host>): HostInput => ({
@@ -109,7 +115,9 @@ export function Hosts() {
   const [query, setQuery] = useState('')
   const [only, setOnly] = useState<Filter>('all')
   const [edit, setEdit] = useState<Partial<Host> | null>(null)
-  const [moving, setMoving] = useState<Thing | null>(null)
+  const [moving, setMoving] = useState<Thing[]>([])
+  const [picked, setPicked] = useState<ReadonlySet<string>>(new Set())
+  const area = useRef<HTMLDivElement>(null)
   const open = tabs.use().current === null
   // Fresh while somebody looks at it, quiet otherwise
   useEffect(() => {
@@ -130,6 +138,30 @@ export function Hosts() {
       (!q ||
         `${x.name} ${x.sub} ${x.kind === 'host' ? x.host.group : x.panel.name}`.toLowerCase().includes(q)),
   )
+  // Only what can be seen, so nothing hidden is stopped or deleted.
+  const chosen = shown.filter((x) => picked.has(x.key))
+  const some = chosen.length > 0
+  useEffect(() => {
+    if (!open) return
+    const key = (e: KeyboardEvent) => {
+      const el = e.target as HTMLElement
+      if (document.querySelector('[role=dialog], [role=alertdialog], [role=menu]')) return
+      const typing = el instanceof HTMLInputElement && el.value !== ''
+      if (e.key === 'Escape' && some) setPicked(new Set())
+      else if ((e.ctrlKey || e.metaKey) && e.key === 'a' && !typing) {
+        e.preventDefault()
+        setPicked(
+          new Set(
+            [...document.querySelectorAll<HTMLElement>('[data-scroll] [data-thing]')].map(
+              (c) => c.dataset.thing!,
+            ),
+          ),
+        )
+      }
+    }
+    addEventListener('keydown', key)
+    return () => removeEventListener('keydown', key)
+  }, [open, some])
   const quick = q.includes('@') || q.startsWith('ssh') ? parseTarget(query) : null
   const hosts = shown.filter((x) => x.kind === 'host')
   const favorites = hosts.filter((x) => x.host.favorite)
@@ -144,7 +176,18 @@ export function Hosts() {
   const cards = (list: Thing[]) => (
     <div className="grid grid-cols-[repeat(auto-fill,minmax(min(330px,100%),1fr))] gap-3">
       {list.map((x) => (
-        <Card key={x.key} x={x} edit={setEdit} move={setMoving} />
+        <Card
+          key={x.key}
+          x={x}
+          edit={setEdit}
+          move={setMoving}
+          chosen={chosen}
+          toggle={() => {
+            const next = new Set(picked)
+            if (!next.delete(x.key)) next.add(x.key)
+            setPicked(next)
+          }}
+        />
       ))}
     </div>
   )
@@ -160,9 +203,9 @@ export function Hosts() {
     shell(saved.get().hosts.find((h) => h.id === id)!)
   }
   const empty = !s.hosts.some((h) => !h.link) && !s.panels.length
-  const [sources, setSources] = useState<{ openssh: boolean; termius: boolean } | null>(null)
+  const [openssh, setOpenssh] = useState(false)
   useEffect(() => {
-    if (empty && !isPhone) void call<typeof sources>('import_sources').then(setSources)
+    if (empty && !isPhone) void call<boolean>('openssh_there').then(setOpenssh, () => {})
   }, [empty])
   return (
     <>
@@ -226,7 +269,7 @@ export function Hosts() {
       )}
       {empty ? (
         <div className="grid gap-5">
-          {sources?.openssh && (
+          {openssh && (
             <Note
               title={t('You already have hosts on this computer')}
               actions={
@@ -249,7 +292,8 @@ export function Hosts() {
           />
         </div>
       ) : (
-        <div className="grid gap-7">
+        <div ref={area} className={clsx('grid gap-7', some && 'pb-20')}>
+          <Frame area={area} selected={picked} select={setPicked} />
           {favorites.length > 0 && <Group title={t('Favorites')}>{cards(favorites)}</Group>}
           {named.map((g) => (
             <Group key={g} title={g}>
@@ -288,14 +332,15 @@ export function Hosts() {
           {!shown.length && !quick && q && <EmptyState title={t('Nothing found')} />}
         </div>
       )}
+      {some && <Chosen list={chosen} move={setMoving} clear={() => setPicked(new Set())} />}
       {edit && <HostDialog host={edit} close={() => setEdit(null)} />}
-      {moving && (
+      {moving.length > 0 && (
         <MoveDialog
-          x={moving}
+          list={moving}
           folders={[
             ...new Set([...s.hosts.map((h) => h.group), ...Object.values(l.folders)].filter(Boolean)),
           ].sort((a, b) => a.localeCompare(b))}
-          close={() => setMoving(null)}
+          close={() => setMoving([])}
         />
       )}
     </>
@@ -363,7 +408,122 @@ function PanelHead({ p }: { p: Panel }) {
 }
 const machineState = (v: Vm) =>
   v.suspended ? 'suspended' : !v.node.online ? 'unknown' : v.status === 'ready' ? v.state : v.status
-function Card({ x, edit, move }: { x: Thing; edit: (h: Partial<Host>) => void; move: (x: Thing) => void }) {
+/** What can be done with several things at once. Actions that fit none of them are left out. */
+function bulk(list: Thing[], move: (l: Thing[]) => void): MenuItem[] {
+  const n = list.length
+  const machines = list.flatMap((x) =>
+    x.kind === 'host'
+      ? []
+      : [
+          {
+            panel: x.panel.id,
+            id: x.key,
+            name: x.name,
+            vm: x.kind === 'vm',
+            on: isOn(x.kind === 'vm' ? x.vm.state : x.server.status),
+          },
+        ],
+  )
+  const power = (on: boolean, action: string) => {
+    const l = machines.filter((m) => m.on === on).map(({ on: _, ...m }) => m)
+    return { l, run: () => powerAll(l, action) }
+  }
+  const [start, stop, restart] = [power(false, 'start'), power(true, 'stop'), power(true, 'restart')]
+  const hosts = list.filter((x) => x.kind === 'host')
+  const all = [
+    {
+      label: t('Open'),
+      icon: <SquareTerminal />,
+      onClick: async () => {
+        for (const x of list) await x.ways[0].run(false)
+      },
+    },
+    start.l.length > 0 && { label: t('Start'), icon: <Play />, onClick: () => void start.run() },
+    restart.l.length > 0 && {
+      label: t('Restart'),
+      icon: <RotateCw />,
+      onClick: async () => {
+        const title = t('Restart {n, plural, one {# server} other {# servers}}?', { n: restart.l.length })
+        if (await confirm({ title, body: names(restart.l), action: t('Restart') })) await restart.run()
+      },
+    },
+    stop.l.length > 0 && {
+      label: t('Stop'),
+      icon: <Square />,
+      onClick: async () => {
+        const title = t('Stop {n, plural, one {# server} other {# servers}}?', { n: stop.l.length })
+        if (await confirm({ title, body: names(stop.l), action: t('Stop'), danger: true })) await stop.run()
+      },
+    },
+    { label: t('Move to folder'), icon: <FolderInput />, onClick: () => move(list) },
+    // Servers of a panel are only deleted there.
+    hosts.length === n && {
+      label: t('Delete'),
+      icon: <Trash2 />,
+      danger: true,
+      onClick: async () => {
+        const ok = await confirm({
+          title: t('Delete {n, plural, one {# host} other {# hosts}}?', { n }),
+          body: `${names(hosts)}. ${t('Their saved passwords and port forwards are deleted as well.')}`,
+          action: t('Delete'),
+          danger: true,
+        })
+        if (ok) for (const x of hosts) await change('delete', { kind: 'host', id: x.key })
+      },
+    },
+  ]
+  return all.filter((x) => !!x)
+}
+const names = (l: { name: string }[]) =>
+  l
+    .slice(0, 6)
+    .map((x) => x.name)
+    .join(', ') + (l.length > 6 ? ' …' : '')
+/** Stays at the bottom while something is selected. */
+function Chosen({ list, move, clear }: { list: Thing[]; move: (l: Thing[]) => void; clear: () => void }) {
+  return (
+    <div data-bar className="pointer-events-none sticky bottom-4 z-20 flex justify-center">
+      <div
+        role="toolbar"
+        aria-label={t('{n} selected', { n: list.length })}
+        className="rise pointer-events-auto flex max-w-full flex-wrap items-center gap-1 rounded-xl border bg-panel p-1.5 shadow-float"
+      >
+        <span className="px-2.5 text-sm font-medium" aria-live="polite">
+          {t('{n} selected', { n: list.length })}
+        </span>
+        {bulk(list, move).map((x) => (
+          <button
+            key={String(x.label)}
+            type="button"
+            onClick={x.onClick}
+            className={clsx(
+              'flex h-8 items-center gap-2 rounded-md px-2.5 text-sm hover:bg-raise [&>svg]:size-4',
+              x.danger && 'text-bad',
+            )}
+          >
+            {x.icon}
+            {x.label}
+          </button>
+        ))}
+        <IconButton size="sm" label={t('Clear selection')} icon={<X className="size-4" />} onClick={clear} />
+      </div>
+    </div>
+  )
+}
+function Card({
+  x,
+  edit,
+  move,
+  chosen,
+  toggle,
+}: {
+  x: Thing
+  edit: (h: Partial<Host>) => void
+  move: (l: Thing[]) => void
+  chosen: Thing[]
+  toggle: () => void
+}) {
+  const on = chosen.includes(x)
   // Files dropped on a server go into its folder. For the others, waiting opens their files.
   const narrow = useNarrow()
   const folders = useLocal().folders
@@ -371,7 +531,7 @@ function Card({ x, edit, move }: { x: Thing; edit: (h: Partial<Host>) => void; m
   const moveItem: MenuItem = {
     label: inFolder ? t('Move to another folder') : t('Move to folder'),
     icon: <FolderInput />,
-    onClick: () => move(x),
+    onClick: () => move([x]),
   }
   const target = x.kind === 'server' || x.kind === 'site' ? { place: x.place!, dir: '/' } : null
   const ref = useDrop({ into: () => target, rest: () => x.ways[1].run(false) })
@@ -383,7 +543,11 @@ function Card({ x, edit, move }: { x: Thing; edit: (h: Partial<Host>) => void; m
         : x.server.node.online
           ? x.server.status
           : 'unknown'
-  const run = () => void x.ways[0].run(false)
+  // On a phone, a selection that has begun goes on with a tap.
+  const run = (e: React.MouseEvent) => {
+    if (e.ctrlKey || e.metaKey || e.shiftKey || (isPhone && chosen.length)) toggle()
+    else void x.ways[0].run(false)
+  }
   const ways: MenuItem[] = [
     ...x.ways.map((w) => ({
       label: w.label,
@@ -394,7 +558,7 @@ function Card({ x, edit, move }: { x: Thing; edit: (h: Partial<Host>) => void; m
       ? powerItems(x.panel.id, x.key, x.kind === 'vm' ? x.vm.state : x.server.status, x.kind === 'vm')
       : []),
   ]
-  const items: (MenuItem | '-')[] =
+  const single: (MenuItem | '-')[] =
     x.kind === 'host'
       ? [...ways, '-', moveItem, ...hostItems(x.host, edit)]
       : x.kind === 'vm'
@@ -441,15 +605,25 @@ function Card({ x, edit, move }: { x: Thing; edit: (h: Partial<Host>) => void; m
               onClick: () => void inPanel(x.panel, `/servers/${x.server.shortId}`),
             },
           ]
+  const items: (MenuItem | '-')[] =
+    on && chosen.length > 1
+      ? bulk(chosen, move)
+      : [...single, '-', { label: on ? t('Deselect') : t('Select'), onClick: toggle }]
   return (
     <ContextMenu items={items}>
       <div
         ref={ref}
         data-thing={x.key}
-        className="panel group flex items-center gap-3 p-3 transition-colors hover:border-edge"
-        onPointerDown={(e) => carry(e, () => loadOf(x))}
+        data-on={on || undefined}
+        className="panel card group flex items-center gap-3 p-3 hover:border-edge"
+        onPointerDown={(e) => carry(e, () => loadOf(x, chosen))}
       >
-        <button type="button" className="flex min-w-0 flex-1 items-center gap-3 text-start" onClick={run}>
+        <button
+          type="button"
+          aria-pressed={chosen.length ? on : undefined}
+          className="flex min-w-0 flex-1 items-center gap-3 text-start"
+          onClick={run}
+        >
           <ThingIcon x={x} big />
           <span className="min-w-0">
             <span className="flex items-center gap-1.5 font-medium">
@@ -636,15 +810,18 @@ export function HostDialog({ host, close }: { host: Partial<Host>; close: () => 
   )
 }
 /** Puts a host or a panel's thing into a folder, or takes it out. Folders can hold both kinds together. */
-function MoveDialog({ x, folders, close }: { x: Thing; folders: string[]; close: () => void }) {
-  const [name, setName] = useState(() => thingFolder(x, getLocal().folders))
+function MoveDialog({ list, folders, close }: { list: Thing[]; folders: string[]; close: () => void }) {
+  const [name, setName] = useState(() => {
+    const now = new Set(list.map((x) => thingFolder(x, getLocal().folders)))
+    return now.size === 1 ? [...now][0]! : ''
+  })
   return (
-    <Dialog open onClose={close} title={t('Move to folder')} description={x.name}>
+    <Dialog open onClose={close} title={t('Move to folder')} description={names(list)}>
       <Form
         submit={t('Move')}
         cancel={close}
         onSubmit={async () => {
-          await setFolder(x, name)
+          for (const x of list) await setFolder(x, name)
           close()
         }}
       >

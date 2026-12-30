@@ -201,32 +201,10 @@ async fn picture(app: Core<'_>, panel: String, id: String) -> Result<Option<Stri
 async fn mc(app: Core<'_>, panel: String, id: String) -> Result<Value> {
     app.mc(&panel, self::id(&id)?).await
 }
-/// Reports what can be read of a Termius installation on this computer, for the one-time import. Reads only, on a
-/// copy, and returns no secrets. Not on phones, which have no Termius.
-#[cfg(not(target_os = "android"))]
+/// Whether OpenSSH has hosts on this computer, to suggest taking them over on a fresh install.
 #[tauri::command]
-async fn termius_scan() -> Result<Value> {
-    let scan = tauri::async_runtime::spawn_blocking(airlink_desktop_core::termius::scan)
-        .await
-        .map_err(|e| fail("termius_unreadable", e))??;
-    Ok(serde_json::to_value(scan).unwrap_or_default())
-}
-#[cfg(target_os = "android")]
-#[tauri::command]
-async fn termius_scan() -> Result<Value> {
-    Ok(serde_json::json!({ "found": false }))
-}
-/// Whether this computer has hosts to import, to suggest it on a fresh install.
-#[cfg(not(target_os = "android"))]
-#[tauri::command]
-fn import_sources(app: Core<'_>) -> Value {
-    let (openssh, termius) = app.import_sources();
-    json!({ "openssh": openssh, "termius": termius })
-}
-#[cfg(target_os = "android")]
-#[tauri::command]
-fn import_sources() -> Value {
-    json!({ "openssh": false, "termius": false })
+fn openssh_there(app: Core<'_>) -> bool {
+    app.openssh_there()
 }
 /// The link that is being dragged over the window, on systems that only tell its place.
 #[tauri::command]
@@ -535,6 +513,32 @@ async fn open_file(app: Core<'_>, handle: AppHandle, place: Place, path: String)
 fn native(path: String) -> String {
     if cfg!(windows) { path.replace('/', "\\") } else { path }
 }
+/// Opens a file with the program that the system has for its kind. What could run there, or has no program, goes to
+/// a text editor. Changes go back to where it came from.
+#[tauri::command]
+async fn show_file(app: Core<'_>, handle: AppHandle, place: Place, path: String) -> Result<()> {
+    let here = native(app.edit(place, path, true).await?);
+    #[cfg(desktop)]
+    if harmless(&here) && handle.opener().open_path(&here, None::<&str>).is_ok() {
+        return Ok(());
+    }
+    #[cfg(mobile)]
+    let _ = handle;
+    editor::show(&here, None)
+}
+/// A file for the desktop of this computer that opens a host, server, website or machine of this app.
+#[cfg(desktop)]
+#[tauri::command]
+async fn shortcut(app: Core<'_>, name: String, key: String) -> Result<String> {
+    // An AppImage runs from a folder that is gone afterwards.
+    let exe = std::env::var_os("APPIMAGE").map(Into::into).map_or_else(std::env::current_exe, Ok)?;
+    Ok(native(app.shortcut(&name, &key, &exe.to_string_lossy())?))
+}
+#[cfg(mobile)]
+#[tauri::command]
+async fn shortcut() -> Result<String> {
+    Err(err("unsupported"))
+}
 /// Opens a text file in an editor of this computer. Changes go back to where it came from.
 #[tauri::command]
 async fn edit_file(app: Core<'_>, place: Place, path: String, editor: Option<String>) -> Result<()> {
@@ -771,10 +775,11 @@ pub fn run() {
             link_open,
             picture,
             mc,
-            termius_scan,
-            import_sources,
+            openssh_there,
             dragged,
             edit_file,
+            show_file,
+            shortcut,
             editors,
             term_open,
             term_send,

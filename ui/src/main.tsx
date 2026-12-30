@@ -24,6 +24,7 @@ import {
   PasswordInput,
 } from './panel/ui/core.tsx'
 import { Questions } from './questions.tsx'
+import { Safe } from './safe.tsx'
 import { Shell } from './shell.tsx'
 import { NewPassword } from './views/rest.tsx'
 
@@ -173,7 +174,9 @@ await setLocale(pickLocale(localStorage.getItem('airlink.locale')))
 createRoot(document.getElementById('root')!).render(
   <StrictMode>
     <Tooltip.Provider delay={500}>
-      <App />
+      <Safe>
+        <App />
+      </Safe>
     </Tooltip.Provider>
   </StrictMode>,
 )

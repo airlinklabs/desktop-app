@@ -163,6 +163,8 @@ export interface AppLink {
   connect: boolean
   /** Instead of all of this: a code of another device */
   code?: string
+  /** Instead of all of this: something that is saved here, from a shortcut on the desktop */
+  open?: string
 }
 export interface Overview {
   servers: Server[]

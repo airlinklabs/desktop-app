@@ -84,7 +84,10 @@ function Inner({ where }: { where: boolean }) {
     .filter((h) => words.every((w) => `${h.name} ${h.sub}`.toLowerCase().includes(w)))
     .slice(0, 60)
   useEffect(() => setAt(0), [q])
-  useEffect(() => list.current?.children[at]?.scrollIntoView({ block: 'nearest' }), [at])
+  useEffect(() => {
+    // Newer browsers return a promise here. An effect must not, or closing this breaks the whole window.
+    void list.current?.children[at]?.scrollIntoView({ block: 'nearest' })
+  }, [at])
   const go = (h: Hit | undefined, second = false) => {
     if (!h) return
     palette.set(null)

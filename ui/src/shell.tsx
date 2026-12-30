@@ -73,6 +73,7 @@ import { FilesPane } from './panes/files.tsx'
 import { Places } from './panes/places.tsx'
 import { ScreenPane } from './panes/screen.tsx'
 import { TermPane } from './panes/term.tsx'
+import { Safe } from './safe.tsx'
 import { running, Tray } from './tray.tsx'
 import { Codes } from './views/codes.tsx'
 import { Connect } from './views/connect.tsx'
@@ -287,15 +288,17 @@ export function Shell() {
       <main className="relative min-h-0 flex-1">
         <div className={clsx('absolute inset-0 flex', tab && 'hidden')}>
           {!narrow && <Nav now={now} />}
-          <div className="min-w-0 flex-1 overflow-x-hidden overflow-y-auto">
+          <div data-scroll className="min-w-0 flex-1 overflow-x-hidden overflow-y-auto">
             <div className={clsx('mx-auto max-w-6xl', narrow ? 'px-4 py-5' : 'px-7 py-6')}>
-              {now === 'hosts' && <Hosts />}
-              {now === 'forwards' && <Forwards />}
-              {now === 'keys' && <Keys />}
-              {now === 'snippets' && <Snippets />}
-              {now === 'known' && <Known />}
-              {now === 'devices' && <Devices />}
-              {now === 'settings' && <Settings />}
+              <Safe key={now}>
+                {now === 'hosts' && <Hosts />}
+                {now === 'forwards' && <Forwards />}
+                {now === 'keys' && <Keys />}
+                {now === 'snippets' && <Snippets />}
+                {now === 'known' && <Known />}
+                {now === 'devices' && <Devices />}
+                {now === 'settings' && <Settings />}
+              </Safe>
             </div>
           </div>
         </div>
@@ -312,7 +315,9 @@ export function Shell() {
       </main>
       {narrow && !tab && <Bottom now={now} />}
       <Tray />
-      <Palette />
+      <Safe>
+        <Palette />
+      </Safe>
       <Connect />
       <Codes />
       <UpdateDialog />
@@ -698,11 +703,13 @@ function Panes() {
               </header>
             )}
             <div className={clsx('min-h-0 flex-1', sizing && 'pointer-events-none')}>
-              {p.content.type === 'term' && <TermPane {...props} />}
-              {p.content.type === 'console' && <ConsolePane {...props} />}
-              {p.content.type === 'screen' && <ScreenPane {...props} />}
-              {p.content.type === 'files' && <FilesPane {...props} />}
-              {p.content.type === 'editor' && <EditorPane {...props} />}
+              <Safe>
+                {p.content.type === 'term' && <TermPane {...props} />}
+                {p.content.type === 'console' && <ConsolePane {...props} />}
+                {p.content.type === 'screen' && <ScreenPane {...props} />}
+                {p.content.type === 'files' && <FilesPane {...props} />}
+                {p.content.type === 'editor' && <EditorPane {...props} />}
+              </Safe>
             </div>
           </section>
         )

@@ -52,3 +52,42 @@ textarea,
 [data-strip][data-over] {
   outline-offset: -3px;
 }
+/* The frame that is dragged over empty space, and what it has taken */
+.frame {
+  position: fixed;
+  z-index: 30;
+  pointer-events: none;
+  border: 1px solid var(--info);
+  border-radius: 4px;
+  background-color: color-mix(in oklab, var(--info) 14%, transparent);
+}
+.card {
+  outline: 2px solid transparent;
+  outline-offset: -1px;
+  transition:
+    outline-color 110ms,
+    background-color 110ms,
+    border-color 110ms;
+}
+.card[data-on],
+.card[data-over] {
+  outline-color: var(--info);
+  background-color: color-mix(in oklab, var(--info) 10%, var(--panel));
+}
+.rise {
+  animation: rise 160ms ease-out;
+}
+@keyframes rise {
+  from {
+    opacity: 0;
+    transform: translateY(8px);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .rise {
+    animation: none;
+  }
+  .card {
+    transition: none;
+  }
+}

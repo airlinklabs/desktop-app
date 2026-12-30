@@ -1,13 +1,12 @@
-import { startDrag } from '@crabnebula/tauri-plugin-drag'
 import { listen } from '@tauri-apps/api/event'
 import { getCurrentWebview } from '@tauri-apps/api/webview'
 import { type PointerEvent as ReactPointer, useCallback, useRef } from 'react'
-import icon from '../assets/file.png?inline'
 import { t } from '../panel/lib/i18n.ts'
 import { errorText, store, toast, toastError } from '../panel/ui/core.tsx'
 import type { Load } from './dock.ts'
 import * as dock from './dock.ts'
 import { call, codeOf, type Place } from './ipc.ts'
+import { atEdge, leave } from './out.ts'
 import { base, parent, samePlace } from './path.ts'
 
 /**
@@ -94,7 +93,7 @@ function drop(x: number, y: number, c: Cargo, cut: (to: Place) => boolean) {
 // ── Out of the window ───────────────────────────────────────────────────
 /** Copies that already lie here, so a second try starts at once. */
 const staged = new Map<string, { at: number; files: string[] }>()
-async function leave(c: Cargo, held: () => boolean) {
+async function fetchOut(c: Cargo, held: () => boolean) {
   const key = JSON.stringify(c)
   let s = staged.get(key)
   if (!s || Date.now() - s.at > 5 * 60_000) {
@@ -103,13 +102,12 @@ async function leave(c: Cargo, held: () => boolean) {
       s = { at: Date.now(), files: await call<string[]>('stage', { place: c.place, paths: c.paths }) }
     } catch (e) {
       if (codeOf(e) !== 'cancelled') toast(errorText(e), { bad: true })
-      return
+      return null
     }
     if (c.place.kind !== 'local') staged.set(key, s)
   }
-  // Without a pressed button the system would drop them right where the pointer is.
-  if (!held()) return void toast(t('The files are ready. Drag them again.'))
-  await startDrag({ item: s.files, icon, mode: 'copy' }).catch(toastError)
+  if (!held()) toast(t('The files are ready. Drag them again.'))
+  return s.files
 }
 
 /** Begins to drag after a few pixels, so clicks stay clicks. */
@@ -118,7 +116,6 @@ export function begin(e: ReactPointer, cargo: () => Cargo) {
   const [sx, sy, id] = [e.clientX, e.clientY, e.pointerId]
   const el = e.currentTarget as HTMLElement
   let c: Cargo | null = null
-  let held = true
   const [ctrl, shift] = navigator.platform.startsWith('Mac')
     ? (['altKey', 'metaKey'] as const)
     : (['ctrlKey', 'shiftKey'] as const)
@@ -135,22 +132,11 @@ export function begin(e: ReactPointer, cargo: () => Cargo) {
       el.setPointerCapture(id)
     }
     const { clientX: x, clientY: y } = m
-    if (x <= 0 || y <= 0 || x >= innerWidth - 1 || y >= innerHeight - 1) {
+    if (atEdge(m)) {
       const out = c
       detach()
       clear()
-      // The button is still down. Only its release outside of the page can end that.
-      const up = () => {
-        held = false
-      }
-      addEventListener('pointerup', up, { once: true })
-      addEventListener('mouseup', up, { once: true })
-      void leave(out, () => held).finally(() => {
-        removeEventListener('pointerup', up)
-        removeEventListener('mouseup', up)
-        if (el.hasPointerCapture(id)) el.releasePointerCapture(id)
-      })
-      return
+      return void leave(el, id, (held) => fetchOut(out, held))
     }
     const hit = hover(x, y, c)
     const to = hit?.target.into()

@@ -48,4 +48,6 @@ The interface only calls the commands in `app/src/lib.rs` and hears the event `c
 
 **Links from the browser.** The web views report files that are dragged in, but not links. `drop/` closes this gap on each system. A link is only compared with the panels that are connected; files in it are then copied with the key of the app, never downloaded from the address. The window cannot navigate anywhere, so a dropped link never replaces the app.
 
-**Links of the panel.** The app opens `airlink://` addresses and so replaces the separate helper for Windows. Any page can open such an address, so `core/src/links.rs` accepts only the exact forms, tickets go only to the panel that is named, a new panel is only connected after a yes, and a file is handed to a text editor (`core/src/editor.rs`), never run.
+**Links of the panel.** The app opens `airlink://` addresses and so replaces the separate helper for Windows. Any page can open such an address, so `core/src/links.rs` accepts only the exact forms, tickets go only to the panel that is named, a new panel is only connected after a yes, and a file is never run: kinds that only show something (`harmless` in `core/src/app.rs`) open in the default program of the system, all others in a text editor (`core/src/editor.rs`).
+
+**Shortcuts.** What is dragged out of the window becomes a small file (`core/src/shortcut.rs`) with `airlink://open/<id>`. It holds no address and nothing secret, and only opens what is already saved in the app on this computer.

@@ -15,7 +15,7 @@ import {
   toast,
   toastError,
 } from '../panel/ui/core.tsx'
-import { drawFast } from '../panel/ui/gl.ts'
+import { drawFast, redrawLetters } from '../panel/ui/gl.ts'
 import { dark, light } from '../panel/ui/terminal.tsx'
 import '@xterm/xterm/css/xterm.css'
 import { ChevronDown, ChevronUp, X } from 'lucide-react'
@@ -60,6 +60,7 @@ export function TermPane({ pane, active, visible }: { pane: Pane; active: boolea
   const box = useRef<HTMLDivElement>(null)
   const term = useRef<Terminal | null>(null)
   const fit = useRef<() => void>(() => {})
+  const draws = useRef<(visible: boolean) => void>(() => {})
   const find = useRef<SearchAddon | null>(null)
   const session = useRef<string | null>(null)
   const connect = useRef<() => void>(() => {})
@@ -106,7 +107,7 @@ export function TermPane({ pane, active, visible }: { pane: Pane; active: boolea
       }),
     )
     x.open(box.current!)
-    drawFast(x)
+    draws.current = drawFast(x)
     term.current = x
     find.current = s
     // The size of a shared terminal belongs to the other side. If it is larger than the phone, the cursor stays in
@@ -154,7 +155,7 @@ export function TermPane({ pane, active, visible }: { pane: Pane; active: boolea
       if (gone) return
       // Measures again only if something changes.
       x.options.fontFamily = `${family}, monospace`
-      x.clearTextureAtlas()
+      redrawLetters()
       fit.current()
     })
 
@@ -330,6 +331,7 @@ export function TermPane({ pane, active, visible }: { pane: Pane; active: boolea
     fit.current()
   }, [mode, prefs])
   useEffect(() => {
+    draws.current(visible)
     if (!visible) return
     fit.current()
     // On a phone the keyboard only comes when somebody touches the terminal.

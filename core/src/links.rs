@@ -5,7 +5,7 @@
 
 use serde::Serialize;
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AppLink {
     /// Host and port of the panel
@@ -14,6 +14,9 @@ pub struct AppLink {
     pub ticket: String,
     /// Connect this app with the panel, instead of opening something of it.
     pub connect: bool,
+    /// Instead of all of this: something that is saved here already, from a shortcut on the desktop.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub open: String,
     /// Instead of all of this: a code of another device, in the words of [`crate::peers::Ticket`] and
     /// [`crate::pass`]. The interface shows what it is for and asks.
     #[serde(skip_serializing_if = "String::is_empty")]
@@ -22,8 +25,11 @@ pub struct AppLink {
 pub fn parse(link: &str) -> Option<AppLink> {
     let kinds = ["airlink://pair/", "airlink://watch/", "airlink://add/", "airlink://reply/"];
     if kinds.iter().any(|k| link.starts_with(k)) {
-        let empty = AppLink { host: String::new(), ticket: String::new(), connect: false, code: link.into() };
-        return (link.len() <= 64 << 10).then_some(empty);
+        return (link.len() <= 64 << 10).then(|| AppLink { code: link.into(), ..Default::default() });
+    }
+    if let Some(key) = link.strip_prefix("airlink://open/") {
+        let key = key.strip_suffix('/').unwrap_or(key);
+        return is_key(key).then(|| AppLink { open: key.into(), ..Default::default() });
     }
     let (host, rest) = link.strip_prefix("airlink://")?.split_once('/')?;
     let rest = rest.strip_suffix('/').unwrap_or(rest);
@@ -39,8 +45,12 @@ pub fn parse(link: &str) -> Option<AppLink> {
         host: host.to_ascii_lowercase(),
         ticket: ticket.into(),
         connect,
-        code: String::new(),
+        ..Default::default()
     })
+}
+/// Ids of hosts, servers and machines
+pub fn is_key(s: &str) -> bool {
+    (1..=64).contains(&s.len()) && s.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-')
 }
 
 #[cfg(test)]
@@ -52,16 +62,15 @@ mod tests {
         let l = parse(&format!("airlink://Panel.example.com:8443/{t}")).unwrap();
         assert_eq!(
             l,
-            AppLink {
-                host: "panel.example.com:8443".into(),
-                ticket: t.into(),
-                connect: false,
-                code: String::new()
-            }
+            AppLink { host: "panel.example.com:8443".into(), ticket: t.into(), ..Default::default() }
         );
         assert!(parse(&format!("airlink://10.0.0.1/connect/{t}/")).unwrap().connect);
         assert!(parse("airlink://pair/AQ").unwrap().code.ends_with("AQ"));
+        assert_eq!(parse("airlink://open/0a1b-2c/").unwrap().open, "0a1b-2c");
         for bad in [
+            "airlink://open/".into(),
+            "airlink://open/a/b".into(),
+            "airlink://open/a%20b".into(),
             format!("https://p/{t}"),
             format!("airlink://a@b/{t}"),
             format!("airlink://p:99999/{t}"),

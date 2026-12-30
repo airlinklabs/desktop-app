@@ -1,5 +1,6 @@
 import type { ReactNode, PointerEvent as ReactPointer } from 'react'
 import { store } from '../panel/ui/core.tsx'
+import { atEdge, leave } from './out.ts'
 import {
   alone,
   type Beside,
@@ -32,6 +33,8 @@ export interface Load {
   ways?: Way[]
   /** Which host, server or machine it is */
   key?: string
+  /** Files that stand for it outside of the window, for example shortcuts on the desktop */
+  out?: () => Promise<string[]>
   /** Can be dropped everywhere */
   any?: () => void
 }
@@ -170,6 +173,7 @@ export function preview(hit: Hit | null) {
 export function carry(e: ReactPointer, load: () => Load | null, along?: (x: number, y: number) => boolean) {
   if (e.button !== 0 || e.pointerType === 'touch') return
   const [sx, sy, id] = [e.clientX, e.clientY, e.pointerId]
+  const el = e.currentTarget as HTMLElement
   let l: Load | null = null
   const move = (m: PointerEvent) => {
     if (m.pointerId !== id) return
@@ -177,6 +181,12 @@ export function carry(e: ReactPointer, load: () => Load | null, along?: (x: numb
       if (Math.hypot(m.clientX - sx, m.clientY - sy) < 6) return
       l = load()
       if (!l) return end()
+      if (l.out) el.setPointerCapture(id)
+    }
+    const { out } = l
+    if (out && atEdge(m)) {
+      end()
+      return void leave(el, id, out)
     }
     if (along?.(m.clientX, m.clientY)) {
       paint(null)

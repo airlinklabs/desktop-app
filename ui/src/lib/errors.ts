@@ -71,7 +71,6 @@ export const codes: Record<string, string> = {
   shell_refused: msg('The server allows no shell.'),
   ssh: msg('The SSH connection failed.'),
   timeout: msg('No answer in time.'),
-  termius_unreadable: msg('The data of Termius could not be read.'),
   too_deep: msg('The folders are nested too deeply.'),
   too_large: msg('This is too large.'),
   too_large_for_editor: msg('This file is too large for the editor.'),

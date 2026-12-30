@@ -15,6 +15,7 @@ import {
   type Vm,
 } from './ipc.ts'
 import { files, serverConsole, shell, vmFiles, vmOpen } from './open.ts'
+import { isPhone } from './phone.ts'
 
 /** Everything that somebody can open: SSH hosts, and what the panels have. */
 export type Kind = 'host' | 'server' | 'site' | 'vm'
@@ -99,7 +100,28 @@ export function listThings(s: Saved, all: Record<string, { data?: Overview }>): 
 export const useThings = () => listThings(saved.use(), overviews.use())
 export const thing = (key: string) =>
   listThings(saved.get(), overviews.get()).find((x) => x.key === key) ?? null
-export const loadOf = (x: Thing): Load => ({ title: x.name, key: x.key, ways: x.ways })
+/** Several things are carried and opened together. Out of the window they become shortcuts. */
+export const loadOf = (x: Thing, more: Thing[] = []): Load => {
+  const all = more.includes(x) ? more : [x]
+  const one = all.length === 1
+  return {
+    title: one ? x.name : t('{n} selected', { n: all.length }),
+    key: x.key,
+    ways: one
+      ? x.ways
+      : x.ways.map((w, i) => ({
+          label: i ? w.label : t('Open'),
+          icon: w.icon,
+          run: async (where) => {
+            await w.run(where)
+            for (const y of all) if (y !== x) await y.ways[i]!.run(false)
+          },
+        })),
+    ...(isPhone
+      ? {}
+      : { out: () => Promise.all(all.map((y) => call<string>('shortcut', { name: y.name, key: y.key }))) }),
+  }
+}
 
 // ── Icons ───────────────────────────────────────────────────────────────
 const pictures = store<Record<string, string | null>>({})

@@ -5,7 +5,8 @@ import { setLocal, useLocal } from '../lib/prefs.ts'
 import { tabs } from '../lib/tabs.ts'
 import { asking, look, update } from '../lib/update.ts'
 import { t } from '../panel/lib/i18n.ts'
-import { Button, Dialog, Form, Note, Panel, Toggle, toast, useAction } from '../panel/ui/core.tsx'
+import { Button, Dialog, Form, Note, toast, useAction } from '../panel/ui/core.tsx'
+import { Row, Section, SwitchRow } from './rows.tsx'
 
 export function UpdateButton() {
   const u = update.use()
@@ -49,33 +50,31 @@ export function Updates({ version }: { version: string }) {
     else toast(t('This is the newest version.'))
   })
   return (
-    <Panel title={t('Updates')} description={t('Installed: Airlink {version}', { version })}>
-      <div className="grid gap-4">
-        <Toggle
-          label={t('Update automatically')}
-          hint={
-            isPhone
-              ? t('The app tells you about new versions. Android asks before they are installed.')
-              : t('New versions are loaded in the background and installed when you close the app.')
-          }
-          checked={updates}
-          onChange={(on: boolean) => {
-            setLocal({ updates: on })
-            void call('update_auto', { on })
-          }}
-        />
-        <div>
-          {u ? (
-            <Button variant="primary" onClick={() => asking.set(true)}>
-              {t('Update to {version}', { version: u.version })}
-            </Button>
-          ) : (
-            <Button busy={act.busy} onClick={() => act.run()}>
-              {t('Look for updates')}
-            </Button>
-          )}
-        </div>
-      </div>
-    </Panel>
+    <Section title={t('Updates')}>
+      <SwitchRow
+        label={t('Update automatically')}
+        hint={
+          isPhone
+            ? t('The app tells you about new versions. Android asks before they are installed.')
+            : t('New versions are loaded in the background and installed when you close the app.')
+        }
+        checked={updates}
+        onChange={(on) => {
+          setLocal({ updates: on })
+          void call('update_auto', { on })
+        }}
+      />
+      <Row label={t('Version')} hint={t('Installed: Airlink {version}', { version })}>
+        {u ? (
+          <Button variant="primary" onClick={() => asking.set(true)}>
+            {t('Update to {version}', { version: u.version })}
+          </Button>
+        ) : (
+          <Button busy={act.busy} onClick={() => act.run()}>
+            {t('Look for updates')}
+          </Button>
+        )}
+      </Row>
+    </Section>
   )
 }

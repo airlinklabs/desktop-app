@@ -254,6 +254,7 @@ export function ConsolePane({ pane, active, visible }: { pane: Pane; active: boo
           handle={handle}
           buffer={buffer}
           view={view}
+          visible={visible}
           onScroll={setEnd}
           onTerm={(x) => attach(pane.id, x, (c) => typing.get(pane.id)?.(c), true)}
         />
@@ -432,6 +433,22 @@ export function powerItems(panel: string, id: string, state: string, vm = false)
     item('restart', t('Restart'), <RotateCw />),
     state === 'stopping' ? item('kill', t('Kill'), <Square />) : item('stop', t('Stop'), <Square />),
   ]
+}
+/** One action for many servers and machines at once. Those that fail are named, the others go on. */
+export async function powerAll(
+  list: { panel: string; id: string; name: string; vm: boolean }[],
+  action: string,
+): Promise<void> {
+  const failed = await Promise.all(
+    list.map(({ name, ...x }) =>
+      call('power', { ...x, action }).then(
+        () => null,
+        (e) => `${name}: ${errorText(e)}`,
+      ),
+    ),
+  )
+  const bad = failed.filter((x) => x !== null)
+  if (bad.length) toast(bad.slice(0, 3).join('\n'), { bad: true })
 }
 export function Power({
   panel,

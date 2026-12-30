@@ -39,9 +39,6 @@ semver = "1.0.28"
 portable-pty = "0.9.0"
 rustls-native-certs = "0.8.5"
 trash = "5.4.2"
-# Reading the user's own Termius data for a one-time import. Desktop only.
-rusty-leveldb = { version = "3", default-features = false }
-crypto_secretbox = "0.1.1"
 [target.'cfg(target_os = "macos")'.dependencies]
 keyring = { version = "3", features = ["apple-native"] }
 [target.'cfg(windows)'.dependencies]

@@ -29,7 +29,6 @@ import {
   Menu,
   Note,
   PageHeader,
-  Panel,
   PasswordInput,
   Segmented,
   Select,
@@ -40,6 +39,7 @@ import {
 } from '../panel/ui/core.tsx'
 import { typing } from '../panes/term.tsx'
 import { scan } from './codes.tsx'
+import { Row, Section, SwitchRow } from './rows.tsx'
 import { Updates } from './update.tsx'
 
 const drop = async (kind: string, id: string, name: string, body: string) => {
@@ -536,8 +536,8 @@ export function Known() {
 }
 
 // ── Settings ────────────────────────────────────────────────────────────
-/** Files that the panel opens on this computer, and those from “Open in an editor”, go to this program. */
-function EditorField() {
+/** Files from “Open in an editor” go to this program, and those that the system has no program for. */
+function EditorSelect() {
   const { editor } = useLocal()
   const [all, setAll] = useState<{ name: string; path: string }[]>([])
   useEffect(() => void call<typeof all>('editors').then(setAll, () => {}), [])
@@ -549,52 +549,21 @@ function EditorField() {
     { value: 'other', label: t('Another program') },
   ]
   return (
-    <Field label={t('Editor on this computer')} hint={t('Files that you open from the panel appear there.')}>
-      <Select
-        value={editor}
-        onChange={async (e) => {
-          const v = e.target.value
-          if (v !== 'other') return setLocal({ editor: v })
-          const path = await pick({ title: t('Choose a program') })
-          if (typeof path === 'string') setLocal({ editor: path })
-        }}
-        options={options}
-      />
-    </Field>
+    <Select
+      aria-label={t('Text editor')}
+      value={editor}
+      onChange={async (e) => {
+        const v = e.target.value
+        if (v !== 'other') return setLocal({ editor: v })
+        const path = await pick({ title: t('Choose a program') })
+        if (typeof path === 'string') setLocal({ editor: path })
+      }}
+      options={options}
+    />
   )
 }
-type Scan = {
-  found: boolean
-  hasKey: boolean
-  dbOpened: boolean
-  records: number
-  decrypted: number
-  fields: string[]
-  error: string | null
-}
-
-/** Connecting an Airlink panel, and taking a code that somebody shares. */
-function ConnectionsPanel() {
-  return (
-    <Panel
-      title={t('Airlink and codes')}
-      description={t(
-        'Connect a panel to see all of its servers, or take a code that somebody shares with you.',
-      )}
-    >
-      <div className="flex flex-wrap gap-2">
-        <Button onClick={() => connecting.set({})}>{t('Connect a panel')}</Button>
-        <Button onClick={() => code.set('')}>{t('Enter a code')}</Button>
-        {isPhone && <Button onClick={() => void scan()}>{t('Scan a QR code')}</Button>}
-      </div>
-    </Panel>
-  )
-}
-
-/** Bringing hosts in from elsewhere on this computer. */
-function ImportPanel() {
-  const [scan, setScan] = useState<Scan | null>(null)
-  const ssh = useAction(async () => {
+function OpenSshButton() {
+  const act = useAction(async () => {
     const n = await change<number>('openssh_import', {})
     toast(
       n
@@ -602,43 +571,10 @@ function ImportPanel() {
         : t('There is nothing new to import.'),
     )
   })
-  const term = useAction(async () => setScan(await call<Scan>('termius_scan')))
   return (
-    <Panel title={t('Import')} description={t('Bring in hosts you already have on this computer.')}>
-      <div className="grid gap-4">
-        <div className="flex flex-wrap items-center gap-2">
-          <Button busy={ssh.busy} onClick={() => ssh.run()}>
-            {t('From OpenSSH')}
-          </Button>
-          <p className="text-sm text-dim">{t('Reads your ~/.ssh/config.')}</p>
-        </div>
-        <div className="grid gap-2">
-          <div className="flex flex-wrap items-center gap-2">
-            <Button busy={term.busy} onClick={() => term.run()}>
-              {t('Check for Termius')}
-            </Button>
-            <p className="text-sm text-dim">
-              {t('Reads your own Termius data on this computer. It is never changed.')}
-            </p>
-          </div>
-          {scan && (
-            <Note kind={scan.found && scan.dbOpened && !scan.error ? 'info' : 'warn'}>
-              {!scan.found
-                ? t('No Termius installation was found on this computer.')
-                : scan.error
-                  ? t('Termius was found, but its data could not be read.')
-                  : t(
-                      'Found {records, plural, one {# record} other {# records}} and {decrypted, plural, one {# encrypted field} other {# encrypted fields}} that your key opens.',
-                      {
-                        records: scan.records,
-                        decrypted: scan.decrypted,
-                      },
-                    )}
-            </Note>
-          )}
-        </div>
-      </div>
-    </Panel>
+    <Button busy={act.busy} onClick={() => act.run()}>
+      {t('Import')}
+    </Button>
   )
 }
 
@@ -652,113 +588,125 @@ export function Settings() {
   return (
     <>
       <PageHeader title={t('Settings')} />
-      <div className="grid max-w-2xl gap-5">
-        <Panel title={t('Appearance')}>
-          <div className="grid gap-4">
-            <Field label={t('Mode')}>
-              <Segmented
-                label={t('Mode')}
-                value={p.mode}
-                onChange={(mode) => setPrefs({ mode })}
-                options={[
-                  { value: 'system', label: t('System') },
-                  { value: 'dark', label: t('Dark') },
-                  { value: 'light', label: t('Light') },
-                ]}
-              />
-            </Field>
-            <Field label={t('Density')}>
-              <Segmented
-                label={t('Density')}
-                value={p.density}
-                onChange={(density) => setPrefs({ density })}
-                options={[
-                  { value: 'comfortable', label: t('Comfortable') },
-                  { value: 'compact', label: t('Compact') },
-                ]}
-              />
-            </Field>
-            <Field label={t('Language')}>
-              <Select
-                value={getLocale()}
-                onChange={(e) => {
-                  localStorage.setItem('airlink.locale', e.target.value)
-                  void setLocale(e.target.value)
-                }}
-                options={Object.entries(languages).map(([value, label]) => ({ value, label }))}
-              />
-            </Field>
-          </div>
-        </Panel>
-        {!isPhone && (
-          <Panel title={t('Files')}>
-            <EditorField />
-          </Panel>
-        )}
-        <Panel title={t('Terminal')}>
-          <div className="grid gap-4">
-            <Field label={t('Text size')}>
-              <Input
-                type="number"
-                min={8}
-                max={28}
-                value={l.fontSize}
-                onChange={(e) => {
-                  const n = Number(e.target.value)
-                  if (n >= 8 && n <= 28) setLocal({ fontSize: n })
-                }}
-              />
-            </Field>
-            <Field label={t('Cursor')}>
-              <Segmented
-                label={t('Cursor')}
-                value={l.cursor}
-                onChange={(cursor) => setLocal({ cursor })}
-                options={[
-                  { value: 'block', label: t('Filled') },
-                  { value: 'bar', label: t('Bar') },
-                  { value: 'underline', label: t('Underline') },
-                ]}
-              />
-            </Field>
-            <Toggle
-              label={t('Cursor blinks')}
-              checked={l.blink}
-              onChange={(blink: boolean) => setLocal({ blink })}
+      <div className="grid max-w-3xl gap-7">
+        <Section title={t('Appearance')}>
+          <Row label={t('Mode')}>
+            <Segmented
+              label={t('Mode')}
+              value={p.mode}
+              onChange={(mode) => setPrefs({ mode })}
+              options={[
+                { value: 'system', label: t('System') },
+                { value: 'dark', label: t('Dark') },
+                { value: 'light', label: t('Light') },
+              ]}
             />
-            {!isPhone && (
-              <Toggle
-                label={t('Copy when selecting')}
-                checked={l.copySelect}
-                onChange={(copySelect: boolean) => setLocal({ copySelect })}
-              />
-            )}
-          </div>
-        </Panel>
-        <Panel
-          title={t('Vault')}
-          description={
-            s.masterPassword
-              ? t('Hosts, passwords and keys are encrypted with your master password.')
-              : t('Hosts, passwords and keys are encrypted. The key is kept by your system.')
-          }
-        >
-          <div className="flex flex-wrap gap-2">
-            <Button onClick={() => setPassword('set')}>
-              {s.masterPassword ? t('Change master password') : t('Set a master password')}
-            </Button>
-            {s.masterPassword && (
-              <Button onClick={() => setPassword('off')}>{t('Remove master password')}</Button>
-            )}
-            {s.masterPassword && (
+          </Row>
+          <Row label={t('Density')}>
+            <Segmented
+              label={t('Density')}
+              value={p.density}
+              onChange={(density) => setPrefs({ density })}
+              options={[
+                { value: 'comfortable', label: t('Comfortable') },
+                { value: 'compact', label: t('Compact') },
+              ]}
+            />
+          </Row>
+          <Row label={t('Language')}>
+            <Select
+              aria-label={t('Language')}
+              value={getLocale()}
+              onChange={(e) => {
+                localStorage.setItem('airlink.locale', e.target.value)
+                void setLocale(e.target.value)
+              }}
+              options={Object.entries(languages).map(([value, label]) => ({ value, label }))}
+            />
+          </Row>
+        </Section>
+        <Section title={t('Terminal')}>
+          <Row label={t('Text size')}>
+            <Input
+              type="number"
+              aria-label={t('Text size')}
+              min={8}
+              max={28}
+              value={l.fontSize}
+              onChange={(e) => {
+                const n = Number(e.target.value)
+                if (n >= 8 && n <= 28) setLocal({ fontSize: n })
+              }}
+            />
+          </Row>
+          <Row label={t('Cursor')}>
+            <Segmented
+              label={t('Cursor')}
+              value={l.cursor}
+              onChange={(cursor) => setLocal({ cursor })}
+              options={[
+                { value: 'block', label: t('Filled') },
+                { value: 'bar', label: t('Bar') },
+                { value: 'underline', label: t('Underline') },
+              ]}
+            />
+          </Row>
+          <SwitchRow label={t('Cursor blinks')} checked={l.blink} onChange={(blink) => setLocal({ blink })} />
+          {!isPhone && (
+            <SwitchRow
+              label={t('Copy when selecting')}
+              checked={l.copySelect}
+              onChange={(copySelect) => setLocal({ copySelect })}
+            />
+          )}
+        </Section>
+        <Section title={t('Hosts and files')}>
+          <Row
+            label={t('Airlink panel')}
+            hint={t('Shows all servers, websites and virtual machines of your account here.')}
+          >
+            <Button onClick={() => connecting.set({})}>{t('Connect a panel')}</Button>
+          </Row>
+          <Row label={t('Code')} hint={t('For a host or terminal that somebody shares with you.')}>
+            {isPhone && <Button onClick={() => void scan()}>{t('Scan a QR code')}</Button>}
+            <Button onClick={() => code.set('')}>{t('Enter a code')}</Button>
+          </Row>
+          {!isPhone && (
+            <Row label={t('Hosts from OpenSSH')} hint={t('Reads your ~/.ssh/config.')}>
+              <OpenSshButton />
+            </Row>
+          )}
+          {!isPhone && (
+            <Row
+              label={t('Text editor')}
+              hint={t(
+                'For “Open in an editor”. Files from the panel open in the default program for their type.',
+              )}
+            >
+              <EditorSelect />
+            </Row>
+          )}
+        </Section>
+        <Section title={t('Security')}>
+          <Row
+            label={t('Master password')}
+            hint={
+              s.masterPassword
+                ? t('Hosts, passwords and keys are encrypted with your master password.')
+                : t('Hosts, passwords and keys are encrypted. The key is kept by your system.')
+            }
+          >
+            {s.masterPassword && <Button onClick={() => setPassword('off')}>{t('Remove')}</Button>}
+            <Button onClick={() => setPassword('set')}>{s.masterPassword ? t('Change') : t('Set')}</Button>
+          </Row>
+          {s.masterPassword && (
+            <Row label={t('Vault')} hint={t('Asks for the master password again.')}>
               <Button busy={act.busy} onClick={() => act.run()}>
                 {t('Lock now')}
               </Button>
-            )}
-          </div>
-        </Panel>
-        <ConnectionsPanel />
-        {!isPhone && <ImportPanel />}
+            </Row>
+          )}
+        </Section>
         <Updates version={sys.version} />
       </div>
       {password === 'set' && (

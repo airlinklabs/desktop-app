@@ -1,3 +1,4 @@
+import { kindOf } from '../panel/lib/files.ts'
 import { t } from '../panel/lib/i18n.ts'
 import { store, toast, toastError } from '../panel/ui/core.tsx'
 import { loadPanel, overviews, saved } from './core.ts'
@@ -6,6 +7,7 @@ import type { Cargo } from './drag.ts'
 import { type AppLink, call, codeOf, type Panel } from './ipc.ts'
 import { serverConsole } from './open.ts'
 import { base, join } from './path.ts'
+import { isPhone } from './phone.ts'
 import { getLocal } from './prefs.ts'
 import { openOnce } from './tabs.ts'
 import { loadOf, thing } from './things.tsx'
@@ -103,6 +105,18 @@ export async function follow() {
       code.set(l.code)
       continue
     }
+    if (l.open) {
+      void call('front')
+      const find = () => thing(l.open!)
+      if (!find()) await Promise.all(saved.get().panels.map((p) => loadPanel(p.id)))
+      const x = find()
+      if (x) await x.ways[0].run(false)
+      else
+        toast(t('What this shortcut opens is not here any more, or its panel does not answer.'), {
+          bad: true,
+        })
+      continue
+    }
     const p = byHost(l.host)
     if (l.connect || !p) {
       void call('front')
@@ -118,18 +132,34 @@ export async function follow() {
       if (r.kind === 'console') {
         void call('front')
         serverConsole(p.id, { id: r.serverId, name: r.serverName })
-      } else await editHere({ kind: 'server', panel: p.id, id: r.serverId }, `/${r.path.replace(/^\/+/, '')}`)
+      } else
+        await editHere(
+          { kind: 'server', panel: p.id, id: r.serverId },
+          `/${r.path.replace(/^\/+/, '')}`,
+          true,
+        )
     } catch (e) {
       void call('front')
       toastError(e)
     }
   }
 }
-/** Opens a text file in the editor of this computer, or in the one of the app if there is none. */
-export async function editHere(place: Cargo['place'], path: string) {
+/**
+ * Opens a file in the editor of this computer, or in the one of the app if there is none. `usual` takes the program
+ * that the system has for this kind of file instead.
+ */
+export async function editHere(place: Cargo['place'], path: string, usual = false) {
   try {
-    await call('edit_file', { place, path, editor: getLocal().editor || null })
-    toast(t('{name} is open in your editor. Saving there saves it here too.', { name: base(path) }))
+    // A phone has no editors. What is not text goes to its other apps.
+    if (isPhone && usual && !['text', 'markdown'].includes(kindOf(base(path))))
+      return await call<void>('open_file', { place, path })
+    if (usual) await call('show_file', { place, path })
+    else await call('edit_file', { place, path, editor: getLocal().editor || null })
+    toast(
+      usual
+        ? t('{name} is open. Saving it there saves it on the server too.', { name: base(path) })
+        : t('{name} is open in your editor. Saving there saves it here too.', { name: base(path) }),
+    )
   } catch (e) {
     if (codeOf(e) !== 'no_editor') throw e
     void call('front')

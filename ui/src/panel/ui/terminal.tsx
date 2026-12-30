@@ -79,6 +79,7 @@ export default function TerminalView({
   view,
   onScroll,
   onTerm,
+  visible = true,
 }: {
   handle: RefObject<TerminalHandle | null>
   buffer: RefObject<Line[]>
@@ -86,11 +87,13 @@ export default function TerminalView({
   onScroll: (atEnd: boolean) => void
   /** The terminal behind it, and what to do when it goes away */
   onTerm?: (x: Terminal) => () => void
+  visible?: boolean
 }) {
   const box = useRef<HTMLDivElement>(null)
   const log = useRef<HTMLDivElement>(null)
   const term = useRef<Terminal | null>(null)
   const redraw = useRef<() => void>(() => {})
+  const draws = useRef<(visible: boolean) => void>(() => {})
   const v = useRef(view)
   v.current = view
   const mode = useMode()
@@ -128,7 +131,7 @@ export default function TerminalView({
       }
       return !['Tab', 'Escape'].includes(e.key) && !e.ctrlKey && !e.metaKey
     })
-    drawFast(x)
+    draws.current = drawFast(x)
     term.current = x
     const gone = onTerm?.(x)
     let queue = ''
@@ -245,6 +248,7 @@ export default function TerminalView({
   useEffect(() => {
     if (term.current) term.current.options.theme = mode === 'light' ? light : dark
   }, [mode])
+  useEffect(() => draws.current(visible), [visible])
   const first = useRef(true)
   useEffect(() => {
     if (first.current) {

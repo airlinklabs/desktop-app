@@ -122,6 +122,12 @@ pub fn harmless(name: &str) -> bool {
             | "ods"
             | "odp"
             | "epub"
+            | "css"
+            | "xml"
+            | "conf"
+            | "cfg"
+            | "sql"
+            | "tsv"
             | "zip"
             | "tar"
             | "gz"
@@ -360,15 +366,13 @@ impl App {
         })
     }
     /// Takes over hosts and unencrypted keys of OpenSSH. Returns how many hosts are new.
-    /// Whether there are hosts to import from this computer, to suggest it on a fresh install. Not on phones.
-    #[cfg(not(target_os = "android"))]
-    pub fn import_sources(&self) -> (bool, bool) {
-        let openssh = self.ssh.home.as_ref().is_some_and(|d| {
-            std::fs::read_to_string(d.join("config"))
-                .map(|t| !config::parse(&t, "").is_empty())
-                .unwrap_or(false)
-        });
-        (openssh, crate::termius::present())
+    /// Whether there are hosts of OpenSSH to import, to suggest it on a fresh install.
+    pub fn openssh_there(&self) -> bool {
+        self.ssh
+            .home
+            .as_ref()
+            .and_then(|d| std::fs::read_to_string(d.join("config")).ok())
+            .is_some_and(|t| !config::parse(&t, "").is_empty())
     }
     pub fn import_openssh(&self) -> Result<usize> {
         let dir = self.ssh.home.clone().ok_or_else(|| err("file_not_found"))?;
@@ -709,6 +713,17 @@ impl App {
         #[cfg(unix)]
         std::fs::set_permissions(&self.cache, std::os::unix::fs::PermissionsExt::from_mode(0o700))?;
         Ok(dir.to_str().ok_or_else(|| err("io"))?.replace('\\', if cfg!(windows) { "/" } else { "\\" }))
+    }
+    /// Writes a shortcut into a folder of its own, from where it is dragged to the desktop.
+    pub fn shortcut(&self, name: &str, key: &str, exe: &str) -> Result<String> {
+        let (file, text) =
+            crate::shortcut::make(name, key, exe, std::env::consts::OS).ok_or_else(|| err("io"))?;
+        let path = crate::util::join(&self.scratch()?, &file);
+        std::fs::write(&path, text)?;
+        // Desktops of Linux start only what may be run.
+        #[cfg(target_os = "linux")]
+        std::fs::set_permissions(&path, std::os::unix::fs::PermissionsExt::from_mode(0o755))?;
+        Ok(path)
     }
     /// Files of this computer go to the recycle bin of the system unless they should be gone for good.
     pub async fn remove(&self, place: &Place, paths: Vec<String>, forever: bool) -> Result<Vec<String>> {
