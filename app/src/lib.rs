@@ -101,8 +101,8 @@ async fn mc_servers(app: Core<'_>) -> Result<Vec<Value>> {
     app.mc_server_list().await
 }
 #[tauri::command]
-async fn mc_launch(app: Core<'_>, panel: String, server: String) -> Result<Value> {
-    app.mc_launch(&panel, &server).await
+async fn mc_launch(app: Core<'_>, server: Option<(String, String)>) -> Result<Value> {
+    app.mc_launch(server).await
 }
 #[tauri::command]
 fn mc_progress(app: Core<'_>) -> Value {

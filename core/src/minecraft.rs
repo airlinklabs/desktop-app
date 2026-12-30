@@ -29,14 +29,11 @@ const BRIDGE_VERSION: u32 = 1;
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
 pub struct McSettings {
-    pub enabled: bool,
-    /// Name without a Microsoft account. Only servers without online mode accept it.
-    pub username: String,
     pub memory_mb: u32,
 }
 impl Default for McSettings {
     fn default() -> Self {
-        Self { enabled: false, username: "Player".into(), memory_mb: 2048 }
+        Self { memory_mb: 2048 }
     }
 }
 
@@ -83,18 +80,6 @@ pub fn load_settings(app: &App) -> McSettings {
         .unwrap_or_default()
 }
 
-fn clean_settings(mut s: McSettings) -> McSettings {
-    s.username = s.username.trim().to_owned();
-    if s.username.len() < 3
-        || s.username.len() > 16
-        || !s.username.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
-    {
-        s.username = "Player".into();
-    }
-    s.memory_mb = s.memory_mb.clamp(512, 65536);
-    s
-}
-
 fn save_settings(app: &App, s: &McSettings) -> Result<()> {
     std::fs::create_dir_all(&app.data)?;
     std::fs::write(settings_path(app), serde_json::to_vec_pretty(s)?)?;
@@ -108,14 +93,6 @@ fn check_id(s: &str) -> Result<&str> {
     Ok(s)
 }
 
-fn offline_uuid(name: &str) -> String {
-    use sha2::{Digest, Sha256};
-    let mut b = [0u8; 16];
-    b.copy_from_slice(&Sha256::digest(format!("OfflinePlayer:{name}").as_bytes())[..16]);
-    b[6] = (b[6] & 0x0f) | 0x30;
-    b[8] = (b[8] & 0x3f) | 0x80;
-    hex::encode(b)
-}
 /// The address goes into the command line of the game and comes from a panel, so only an address may pass.
 fn plain_address(a: &str) -> bool {
     a.starts_with(|c: char| c.is_ascii_alphanumeric() || c == '[')
@@ -389,23 +366,15 @@ impl App {
     }
 
     pub async fn mc_save_settings(self: &Arc<Self>, settings: McSettings) -> Result<Value> {
-        let settings = clean_settings(settings);
+        let settings = McSettings { memory_mb: settings.memory_mb.clamp(512, 65_536) };
         save_settings(self, &settings)?;
-        if settings.enabled {
-            if let Err(e) = self.mc_start_bridge().await {
-                eprintln!("Minecraft bridge did not start: {e}");
-                return Err(e);
-            }
-        } else {
-            self.mc_stop_bridge();
-        }
         Ok(self.mc_status().await)
     }
 
-    /// Starts the bridge when the integration is on, and does nothing otherwise. Called when the vault opens.
+    /// Starts the bridge when somebody is signed in, and does nothing otherwise. Called when the vault opens.
     pub async fn mc_ensure_bridge(self: &Arc<Self>) -> Result<()> {
         launcher::remove_old_mod();
-        if self.mc_settings().enabled {
+        if self.vault.read(|d| d.me.minecraft.is_some())? {
             self.mc_start_bridge().await?;
         } else {
             self.mc_stop_bridge();
@@ -464,7 +433,7 @@ impl App {
         }
         Ok(s)
     }
-    pub async fn mc_signed_in(&self, s: microsoft::SignIn, done: &str) -> Result<()> {
+    pub async fn mc_signed_in(self: &Arc<Self>, s: microsoft::SignIn, done: &str) -> Result<()> {
         let stop = lock(&self.mc_signing).clone().ok_or_else(|| err("cancelled"))?;
         let a = tokio::select! {
             () = stop.cancelled() => return Err(err("cancelled")),
@@ -473,37 +442,40 @@ impl App {
         self.vault.change(|d| {
             d.me.minecraft = Some(a);
             Ok(())
-        })
+        })?;
+        self.mc_start_bridge().await
     }
     pub fn mc_sign_out(&self) -> Result<()> {
+        self.mc_stop_bridge();
         self.vault.change(|d| {
             d.me.minecraft = None;
             Ok(())
         })
     }
+    /// The account that plays. Without one that owns the game, nothing is loaded and nothing starts.
     async fn mc_player(&self) -> Result<Player> {
-        let Some(old) = self.vault.read(|d| d.me.minecraft.clone())? else {
-            let name = self.mc_settings().username;
-            return Ok(Player { uuid: offline_uuid(&name), name, token: "0".into(), microsoft: false });
+        let old = self.vault.read(|d| d.me.minecraft.clone())?.ok_or_else(|| err("mc_no_account"))?;
+        let a = match microsoft::renew(old.clone(), microsoft::APP, &Default::default()).await {
+            Ok(a) => a,
+            // It was confirmed before. Without a network, that is enough for servers without online mode.
+            Err(e) if e.is("microsoft_unreachable") => old.clone(),
+            Err(e) => return Err(e),
         };
-        let refresh = old.refresh.clone();
-        let a = microsoft::renew(old, microsoft::APP, &Default::default()).await?;
-        if a.refresh != refresh {
+        if a.refresh != old.refresh {
             self.vault.change(|d| {
                 d.me.minecraft = Some(a.clone());
                 Ok(())
             })?;
         }
-        Ok(Player { name: a.name, uuid: a.uuid, token: a.access, microsoft: true })
+        Ok(Player { name: a.name, uuid: a.uuid, token: a.access })
     }
 
     // ── Starting the game ─────────────────────────────────────────────────
     /// How far the download is, or nothing when none runs
     pub fn mc_progress(&self) -> Value {
-        lock(&self.mc_work).as_ref().map_or(
-            Value::Null,
-            |w| json!({ "name": w.name, "done": w.done.load(Relaxed), "total": w.total.load(Relaxed) }),
-        )
+        lock(&self.mc_work)
+            .as_ref()
+            .map_or(Value::Null, |w| json!({ "done": w.done.load(Relaxed), "total": w.total.load(Relaxed) }))
     }
     /// Stops a download and a sign-in.
     pub fn mc_cancel(&self) {
@@ -536,16 +508,11 @@ impl App {
     }
 
     /// Starts the version of the server and joins it, or asks the game that runs already to join.
-    #[cfg(target_os = "android")]
-    pub async fn mc_launch(self: &Arc<Self>, _panel: &str, _server: &str) -> Result<Value> {
-        Err(err("mc_desktop_only"))
-    }
-    #[cfg(not(target_os = "android"))]
-    pub async fn mc_launch(self: &Arc<Self>, panel: &str, server: &str) -> Result<Value> {
-        if !self.mc_settings().enabled {
-            return Err(err("mc_off"));
+    pub async fn mc_launch(self: &Arc<Self>, server: Option<(String, String)>) -> Result<Value> {
+        if cfg!(target_os = "android") {
+            return Err(err("mc_desktop_only"));
         }
-        let work = Arc::new(Work { name: "Minecraft".into(), ..Default::default() });
+        let work = Arc::new(Work::default());
         {
             let mut now = lock(&self.mc_work);
             if now.is_some() {
@@ -556,27 +523,33 @@ impl App {
         let _busy = Busy(&self.mc_work);
         tokio::select! {
             () = work.stop.cancelled() => Err(err("cancelled")),
-            r = self.mc_start(panel, server, &work) => r,
+            r = self.mc_start(server, &work) => r,
         }
     }
-    #[cfg(not(target_os = "android"))]
-    async fn mc_start(self: &Arc<Self>, panel: &str, server: &str, work: &Work) -> Result<Value> {
-        let (target, version) = self.mc_find_server(panel, server).await?;
+    async fn mc_start(self: &Arc<Self>, server: Option<(String, String)>, work: &Work) -> Result<Value> {
+        let player = self.mc_player().await?;
+        let (target, version) = match server {
+            Some((panel, server)) => {
+                let (t, v) = self.mc_find_server(&panel, &server).await?;
+                (Some(t), v)
+            }
+            None => (None, launcher::MOD_GAME.into()),
+        };
         self.mc_start_bridge().await?;
         if let Some(running) = self.mc_running() {
             // Only the mod can join from outside, and only a server of the same version.
-            if running != launcher::MOD_GAME || !version.contains(launcher::MOD_GAME) {
+            if target.is_none() || running != launcher::MOD_GAME || !version.contains(launcher::MOD_GAME) {
                 return Err(err("mc_running"));
             }
-            lock(&self.pending_join).replace(target);
+            *lock(&self.pending_join) = target;
             return Ok(json!({ "launched": false }));
         }
-        let player = self.mc_player().await?;
         let memory = self.mc_settings().memory_mb;
         let launcher = Launcher::new(self.data.join("minecraft"))?;
         let bridge = bridge_path(self);
-        let (command, version) =
-            launcher.prepare(&version, &target.address, memory, &player, &bridge, work).await?;
+        let (command, version) = launcher
+            .prepare(&version, target.as_ref().map(|t| t.address.as_str()), memory, &player, &bridge, work)
+            .await?;
         lock(&self.pending_join).take();
         let log = std::fs::File::create(launch_log(self))?;
         let mut process = std::process::Command::new(&command.program);
@@ -782,16 +755,27 @@ fn write_bridge_file(app: &App, url: &str, token: &str) -> Result<()> {
 mod tests {
     use super::*;
 
-    #[test]
-    fn settings_are_cleaned() {
-        let s =
-            clean_settings(McSettings { username: "bad name!".into(), memory_mb: 1, ..Default::default() });
-        assert_eq!((s.username.as_str(), s.memory_mb), ("Player", 512));
-        // Settings of earlier versions had more in them.
-        let old =
-            r#"{"enabled":true,"gameDir":"C:/x","versionId":"","java":"","username":"Noah","memoryMb":4096}"#;
-        let s: McSettings = serde_json::from_str(old).unwrap();
-        assert_eq!((s.enabled, s.username.as_str(), s.memory_mb), (true, "Noah", 4096));
+    #[tokio::test]
+    async fn nothing_starts_without_an_account_that_owns_the_game() {
+        struct None;
+        impl crate::vault::KeyStore for None {
+            fn get(&self) -> Result<Option<String>> {
+                Err(err("no_key_store"))
+            }
+            fn set(&self, _: &str) -> Result<()> {
+                Err(err("no_key_store"))
+            }
+            fn remove(&self) -> Result<()> {
+                Ok(())
+            }
+        }
+        let dir = tempfile::tempdir().unwrap();
+        let app =
+            App::new(dir.path().join("data"), dir.path().join("cache"), Box::new(None), Arc::new(|_| {}));
+        app.vault.create("long enough").unwrap();
+        assert!(app.mc_launch(Option::None).await.unwrap_err().is("mc_no_account"));
+        assert!(!dir.path().join("data/minecraft").exists());
+        app.mc_shutdown();
     }
     #[test]
     fn only_addresses_reach_the_command_line() {

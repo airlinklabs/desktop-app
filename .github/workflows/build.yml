@@ -43,6 +43,7 @@ jobs:
         run: sudo apt-get update && sudo apt-get install -y libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev patchelf rpm
       - run: pnpm install --frozen-lockfile
       - run: pnpm tauri build ${{ matrix.args }}
+        env: { AIRLINK_MICROSOFT_APP: "${{ vars.MICROSOFT_APP }}" }
       - name: Collect
         shell: bash
         run: |

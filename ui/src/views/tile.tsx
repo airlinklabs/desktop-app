@@ -1,20 +1,10 @@
-import {
-  ArrowLeftRight,
-  Gamepad2,
-  KeyRound,
-  Server,
-  Settings,
-  ShieldCheck,
-  Smartphone,
-  SquareCode,
-} from 'lucide-react'
+import { ArrowLeftRight, KeyRound, Server, Settings, ShieldCheck, Smartphone, SquareCode } from 'lucide-react'
 import { page } from '../lib/page.ts'
 import { useLocal } from '../lib/prefs.ts'
 import { themeOf } from '../lib/theme.ts'
 
 const icons = {
   hosts: Server,
-  minecraft: Gamepad2,
   forwards: ArrowLeftRight,
   keys: KeyRound,
   snippets: SquareCode,

@@ -1,7 +1,11 @@
 # Changes
 
-## [0.8.1]
+## [0.9.0]
 
+- Minecraft moved into the settings and is much smaller there. The page of its own is gone
+- The game no longer stops with "Incompatible mods found". The app loads the version of your server by itself, with the right Java, and with Fabric and the Airlink mod where they fit. It keeps all of this in its own folder and takes the mod out of the folder of the official launcher
+- Minecraft is only loaded and started for a Microsoft account that owns the game. The sign-in is built in, but waits for the approval of Microsoft and Mojang. Until then the app does not start Minecraft
+- Daybreak: pictures of servers fill their space on the card, and addresses are no longer cut off
 - Linux: the sound of the Termius message plays in the AppImage as well
 
 ## [0.8.0]

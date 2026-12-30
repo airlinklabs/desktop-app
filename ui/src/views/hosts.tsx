@@ -29,7 +29,7 @@ import { carry } from '../lib/dock.ts'
 import { useDrop } from '../lib/drag.ts'
 import { call, codeOf, type Host, type HostInput, type Panel, type Vm } from '../lib/ipc.ts'
 import { code, connecting } from '../lib/links.ts'
-import { connectMc, mcServers } from '../lib/minecraft.ts'
+import { mcServers, playMc } from '../lib/minecraft.ts'
 import { inPanel, localShell, machine, screen, serial, shell, vmShell } from '../lib/open.ts'
 import { goPage } from '../lib/page.ts'
 import { isPhone, useNarrow } from '../lib/phone.ts'
@@ -682,7 +682,7 @@ function Card({
                   {
                     label: t('Connect with Minecraft'),
                     icon: <Gamepad2 />,
-                    onClick: () => void connectMc(mc.panel, mc.id, mc.name),
+                    onClick: () => void playMc(mc),
                   },
                 ]
               : []),

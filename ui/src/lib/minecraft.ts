@@ -1,86 +1,50 @@
-import { errorText } from '../panel/lib/errors.ts'
 import { t } from '../panel/lib/i18n.ts'
 import { store, toast, toastError } from '../panel/ui/core.tsx'
-import { call } from './ipc.ts'
+import { call, codeOf } from './ipc.ts'
+import { isPhone } from './phone.ts'
 
-export interface McSettings {
-  enabled: boolean
-  gameDir: string
-  username: string
-  memoryMb: number
-  versionId: string
-  java: string
-}
-export interface McProfile {
-  id: string
-  gameVersion: string
-  loader: string
-}
 export interface McServer {
   id: string
-  shortId: string
   panel: string
-  panelName: string
   name: string
-  address: string
-  status: string
-  software: string
-  version: string
-  players: number
-  playerNames: string[]
-  image: string
-  nodeOnline: boolean
 }
 export interface McStatus {
-  settings: McSettings
-  gameDir: string
-  gameDirExists: boolean
-  profiles: McProfile[]
-  modInstalled: boolean
-  modPath: string
-  modVersion: string
-  bridgeRunning: string | null
-  bridgeFile: string
-  gameRunning: boolean
-  logFile: string
+  settings: { memoryMb: number }
+  /** Name of the player who is signed in */
+  account: string | null
+  canSignIn: boolean
 }
-
 export const mcStatus = store<McStatus | null>(null)
+/** Servers to join. Empty as long as nobody is signed in, because then nothing can start. */
 export const mcServers = store<McServer[]>([])
-export const mcError = store<string | null>(null)
+/** What is being prepared, with the bytes that are there and the ones that are needed */
+export const mcWork = store<{ name: string; done: number; total: number } | null>(null)
 
-export async function loadMc(): Promise<McStatus> {
+export async function loadMc() {
+  if (isPhone) return
   const s = await call<McStatus>('mc_status')
   mcStatus.set(s)
-  return s
+  await loadMcServers()
 }
-
 export async function loadMcServers() {
-  try {
-    mcServers.set(await call<McServer[]>('mc_servers'))
-    mcError.set(null)
-  } catch (e) {
-    mcError.set(errorText(e))
-  }
+  mcServers.set(mcStatus.get()?.account ? await call<McServer[]>('mc_servers') : [])
 }
-
-/** Starts Minecraft with the mod and sends the join request, or passes it to the game that is already open. */
-export async function connectMc(panel: string, server: string, name: string) {
+/** Gets the game ready and starts it, with a server to join or without. */
+export async function playMc(x?: McServer) {
+  if (mcWork.get()) return
+  const name = x?.name ?? 'Minecraft'
+  mcWork.set({ name, done: 0, total: 0 })
+  const timer = setInterval(async () => {
+    const p = await call<{ done: number; total: number } | null>('mc_progress').catch(() => null)
+    if (p && mcWork.get()) mcWork.set({ name, ...p })
+  }, 400)
   try {
-    const r = await call<{ launched: boolean; running: boolean }>('mc_launch', { panel, server })
-    toast(
-      r.launched
-        ? t('Minecraft is starting. It joins {name} when the game is ready.', { name })
-        : t(
-            'Minecraft is already open. {name} will join when you are at the title screen or in the server list.',
-            {
-              name,
-            },
-          ),
-    )
-    void loadMc().catch(() => {})
+    const r = await call<{ launched: boolean }>('mc_launch', { server: x ? [x.panel, x.id] : null })
+    if (!r.launched) toast(t('{name} opens in the game as soon as you are at its title screen.', { name }))
   } catch (e) {
-    toastError(e)
-    void loadMc().catch(() => {})
+    if (codeOf(e) !== 'cancelled') toastError(e)
+  } finally {
+    clearInterval(timer)
+    mcWork.set(null)
   }
 }

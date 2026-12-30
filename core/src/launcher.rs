@@ -27,17 +27,15 @@ const MOST: u64 = 400 << 20;
 /// How far a download is, and the way to stop it.
 #[derive(Default)]
 pub struct Work {
-    pub name: String,
     pub done: AtomicU64,
     pub total: AtomicU64,
     pub stop: CancellationToken,
 }
-/// Who plays
+/// Who plays. Only made for an account that owns the game, see [`crate::microsoft`].
 pub struct Player {
     pub name: String,
     pub uuid: String,
     pub token: String,
-    pub microsoft: bool,
 }
 #[derive(Debug)]
 pub struct Command {
@@ -231,11 +229,8 @@ impl Launcher {
                 open.push(g);
             }
         }
-        futures_util::stream::iter(&open)
-            .map(|g| self.one(g, work))
-            .buffer_unordered(16)
-            .try_collect::<Vec<()>>()
-            .await?;
+        let jobs: Vec<_> = open.iter().map(|g| self.one(g, work)).collect();
+        futures_util::stream::iter(jobs).buffer_unordered(16).try_collect::<Vec<()>>().await?;
         Ok(())
     }
     fn read(&self, path: &str) -> Result<Value> {
@@ -343,7 +338,7 @@ impl Launcher {
     pub async fn prepare(
         &self,
         server: &str,
-        address: &str,
+        address: Option<&str>,
         memory: u32,
         player: &Player,
         bridge: &Path,
@@ -458,10 +453,13 @@ impl Launcher {
         let game = self.root.join("game");
         if !game.exists() {
             std::fs::create_dir_all(&game)?;
-            // Keys and volume as the person has them already
-            if let Some(o) = game_dir().map(|d| d.join("options.txt")).filter(|o| o.is_file()) {
-                let _ = std::fs::copy(o, game.join("options.txt"));
-            }
+            // Keys and volume as the person has them already. Without them, the questions of the first start would
+            // keep the game from joining.
+            let own = game_dir().and_then(|d| std::fs::read(d.join("options.txt")).ok());
+            std::fs::write(
+                game.join("options.txt"),
+                own.unwrap_or_else(|| b"onboardAccessibility:false\n".into()),
+            )?;
         }
 
         // ── Command line
@@ -473,7 +471,7 @@ impl Launcher {
             ("auth_uuid", player.uuid.clone()),
             ("auth_access_token", player.token.clone()),
             ("auth_session", player.token.clone()),
-            ("user_type", if player.microsoft { "msa" } else { "legacy" }.into()),
+            ("user_type", "msa".into()),
             ("user_properties", "{}".into()),
             ("clientid", String::new()),
             ("auth_xuid", String::new()),
@@ -516,10 +514,12 @@ impl Launcher {
                 .map(|a| fill(a, &vars)),
         );
         args.extend(arguments(&profile["arguments"]["game"], &vars));
-        if base["arguments"]["game"].to_string().contains("--quickPlayMultiplayer") {
-            args.extend(["--quickPlayMultiplayer".into(), address.into()]);
-        } else if let Some((host, port)) = address.rsplit_once(':') {
-            args.extend(["--server".into(), host.into(), "--port".into(), port.into()]);
+        if let Some(address) = address {
+            if base["arguments"]["game"].to_string().contains("--quickPlayMultiplayer") {
+                args.extend(["--quickPlayMultiplayer".into(), address.into()]);
+            } else if let Some((host, port)) = address.rsplit_once(':') {
+                args.extend(["--server".into(), host.into(), "--port".into(), port.into()]);
+            }
         }
         Ok((Command { program: java, args, dir: game }, id))
     }
@@ -620,26 +620,5 @@ mod tests {
             { "rules": [{ "action": "allow" }, { "action": "disallow", "os": { "name": os_name() } }], "value": "-c" }
         ]);
         assert_eq!(arguments(&list, &vars), ["--username", "Noah", "${unknown}", "-a", "-b"]);
-    }
-    /// Loads and starts the real game. Needs a network, a screen and a few hundred megabytes:
-    /// `MC_VERSION=1.21.4 MC_ROOT=/tmp/mc cargo test -p airlink-desktop-core real_game -- --ignored`
-    #[tokio::test]
-    #[ignore = "loads the real game"]
-    async fn real_game() {
-        let root = PathBuf::from(std::env::var("MC_ROOT").unwrap());
-        let l = Launcher::new(root.clone()).unwrap();
-        let player = Player {
-            name: "Player".into(),
-            uuid: "00000000-0000-3000-8000-000000000000".into(),
-            token: "0".into(),
-            microsoft: false,
-        };
-        let server = std::env::var("MC_VERSION").unwrap();
-        let address = std::env::var("MC_ADDRESS").unwrap_or_else(|_| "127.0.0.1:25565".into());
-        let work = Work::default();
-        let (c, id) =
-            l.prepare(&server, &address, 2048, &player, &root.join("bridge.json"), &work).await.unwrap();
-        println!("{id} {} of {}", work.done.load(Relaxed), work.total.load(Relaxed));
-        std::process::Command::new(c.program).args(c.args).current_dir(c.dir).status().unwrap();
     }
 }

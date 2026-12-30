@@ -117,13 +117,17 @@
   & .card > button > :last-child {
     padding-block: 10px;
   }
+  /* The picture of a server fills the same space. */
+  & .card > button > img:first-child {
+    object-fit: cover;
+  }
   @media (hover: hover) {
-    & .card > span > :not(:last-child) {
+    /* Without a pointer on the card, its buttons take no room from the address. */
+    & .card:not(:hover, :focus-within, [data-on]) > span > :not(:last-child) {
+      width: 0;
+      overflow: hidden;
       opacity: 0;
       transition: opacity 120ms;
-    }
-    & .card:is(:hover, :focus-within, [data-on]) > span > * {
-      opacity: 1;
     }
   }
 }

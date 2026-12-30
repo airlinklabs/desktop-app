@@ -42,6 +42,7 @@ import {
 import { typing } from '../panes/term.tsx'
 import { scan } from './codes.tsx'
 import { importSsh } from './import.ts'
+import { MinecraftSettings } from './minecraft.tsx'
 import { Row, Section, SwitchRow } from './rows.tsx'
 import { Tile } from './tile.tsx'
 import { Updates } from './update.tsx'
@@ -721,6 +722,7 @@ export function Settings() {
             </Row>
           )}
         </Section>
+        {!isPhone && <MinecraftSettings />}
         <Section title={t('Security')}>
           <Row
             label={t('Master password')}
