@@ -3,6 +3,7 @@ import { Copy, KeyRound, Play, Plus, Trash2 } from 'lucide-react'
 import { useEffect, useState } from 'react'
 import { change, forwards, hostName, lock, saved, system } from '../lib/core.ts'
 import { call, codeOf, type Forward, failure, type Snippet } from '../lib/ipc.ts'
+import { code, connecting } from '../lib/links.ts'
 import { shell } from '../lib/open.ts'
 import { base } from '../lib/path.ts'
 import { isPhone, useNarrow } from '../lib/phone.ts'
@@ -38,6 +39,7 @@ import {
   useAction,
 } from '../panel/ui/core.tsx'
 import { typing } from '../panes/term.tsx'
+import { scan } from './codes.tsx'
 import { Updates } from './update.tsx'
 
 const drop = async (kind: string, id: string, name: string, body: string) => {
@@ -571,6 +573,24 @@ type Scan = {
   error: string | null
 }
 
+/** Connecting an Airlink panel, and taking a code that somebody shares. */
+function ConnectionsPanel() {
+  return (
+    <Panel
+      title={t('Airlink and codes')}
+      description={t(
+        'Connect a panel to see all of its servers, or take a code that somebody shares with you.',
+      )}
+    >
+      <div className="flex flex-wrap gap-2">
+        <Button onClick={() => connecting.set({})}>{t('Connect a panel')}</Button>
+        <Button onClick={() => code.set('')}>{t('Enter a code')}</Button>
+        {isPhone && <Button onClick={() => void scan()}>{t('Scan a QR code')}</Button>}
+      </div>
+    </Panel>
+  )
+}
+
 /** Bringing hosts in from elsewhere on this computer. */
 function ImportPanel() {
   const [scan, setScan] = useState<Scan | null>(null)
@@ -737,6 +757,7 @@ export function Settings() {
             )}
           </div>
         </Panel>
+        <ConnectionsPanel />
         {!isPhone && <ImportPanel />}
         <Updates version={sys.version} />
       </div>

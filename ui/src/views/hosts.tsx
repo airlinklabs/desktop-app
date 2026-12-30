@@ -1,25 +1,20 @@
 import {
-  Download,
   ExternalLink,
   Folder,
-  LayoutGrid,
   Plus,
-  Server as Rack,
   RotateCw,
-  ScanLine,
   Search,
   Share2,
   SquareCode,
   SquareTerminal,
   Star,
-  Ticket,
 } from 'lucide-react'
 import { useEffect, useState } from 'react'
 import { change, hostName, loadPanel, overviews, saved } from '../lib/core.ts'
 import { carry } from '../lib/dock.ts'
 import { useDrop } from '../lib/drag.ts'
 import { call, codeOf, type Host, type HostInput, type Panel, type Vm } from '../lib/ipc.ts'
-import { code, connecting } from '../lib/links.ts'
+import { connecting } from '../lib/links.ts'
 import { inPanel, localShell, machine, serial, shell } from '../lib/open.ts'
 import { isPhone, useNarrow } from '../lib/phone.ts'
 import { stateOf } from '../lib/state.ts'
@@ -49,11 +44,9 @@ import {
   Select,
   Skeleton,
   Textarea,
-  toast,
-  toastError,
 } from '../panel/ui/core.tsx'
 import { Power, powerItems } from '../panes/console.tsx'
-import { scan, sharing } from './codes.tsx'
+import { sharing } from './codes.tsx'
 
 const asInput = (h?: Partial<Host>): HostInput => ({
   id: h?.id ?? null,
@@ -95,7 +88,6 @@ export function Hosts() {
   const [query, setQuery] = useState('')
   const [only, setOnly] = useState<Filter>('all')
   const [edit, setEdit] = useState<Partial<Host> | null>(null)
-  const [add, setAdd] = useState(false)
   const open = tabs.use().current === null
   // Fresh while somebody looks at it, quiet otherwise
   useEffect(() => {
@@ -152,7 +144,7 @@ export function Hosts() {
                 {t('Local terminal')}
               </Button>
             )}
-            <Button variant="primary" icon={<Plus className="size-4" />} onClick={() => setAdd(true)}>
+            <Button variant="primary" icon={<Plus className="size-4" />} onClick={() => setEdit({})}>
               {t('Add')}
             </Button>
           </>
@@ -206,7 +198,7 @@ export function Hosts() {
           title={t('Nothing here yet')}
           hint={t('Add an SSH host, or connect an Airlink panel to reach everything there.')}
           action={
-            <Button variant="primary" onClick={() => setAdd(true)}>
+            <Button variant="primary" onClick={() => setEdit({})}>
               {t('Add')}
             </Button>
           }
@@ -256,7 +248,6 @@ export function Hosts() {
           {!shown.length && !quick && q && <EmptyState title={t('Nothing found')} />}
         </div>
       )}
-      {add && <Add close={() => setAdd(false)} edit={setEdit} />}
       {edit && <HostDialog host={edit} close={() => setEdit(null)} />}
     </>
   )
@@ -319,78 +310,6 @@ function PanelHead({ p }: { p: Panel }) {
         </Note>
       )}
     </>
-  )
-}
-/** What can be added. Things of a panel are created there and then appear here by themselves. */
-function Add({ close, edit }: { close: () => void; edit: (h: Partial<Host>) => void }) {
-  const { panels } = saved.use()
-  const take = async () => {
-    const n = await change<number>('openssh_import', {}).catch(toastError)
-    if (typeof n !== 'number') return
-    toast(
-      n
-        ? t('{n, plural, one {# host} other {# hosts}} imported', { n })
-        : t('There is nothing new to import.'),
-    )
-  }
-  const row = (icon: React.ReactNode, name: string, hint: string, run: () => unknown) => (
-    <button
-      type="button"
-      className="flex items-center gap-3 rounded-lg border p-3 text-start transition-colors hover:border-edge hover:bg-raise"
-      onClick={() => {
-        close()
-        // This dialog gives the focus back to the button that opened it. Whatever opens next has to come after.
-        setTimeout(run)
-      }}
-    >
-      <span className="grid size-10 flex-none place-items-center rounded-lg bg-raise [&>svg]:size-5">
-        {icon}
-      </span>
-      <span className="min-w-0">
-        <span className="block font-medium">{name}</span>
-        <span className="block text-sm text-dim">{hint}</span>
-      </span>
-    </button>
-  )
-  return (
-    <Dialog open onClose={close} title={t('What do you want to add?')}>
-      <div className="grid gap-2">
-        {row(<SquareTerminal />, t('SSH host'), t('Any server that you reach with SSH'), () => edit({}))}
-        {row(
-          <LayoutGrid />,
-          t('Airlink panel'),
-          t('All of its servers, websites and virtual machines appear by themselves'),
-          () => connecting.set({}),
-        )}
-        {panels.map((p) => (
-          <div key={p.id} className="contents">
-            {row(
-              <Rack />,
-              panels.length > 1
-                ? t('New server in {name}', { name: p.name || new URL(p.url).host })
-                : t('New Airlink server'),
-              t('Opens the panel in your browser'),
-              () => inPanel(p, '/servers/new'),
-            )}
-          </div>
-        ))}
-        {isPhone &&
-          row(<ScanLine />, t('Scan a QR code'), t('Another device, or a shared host or terminal'), scan)}
-        {row(<Ticket />, t('Enter a code'), t('For a host or terminal that somebody shares with you'), () =>
-          code.set(''),
-        )}
-        {!isPhone &&
-          row(
-            <Download />,
-            t('Import from OpenSSH'),
-            t('Hosts from the file ~/.ssh/config of this computer'),
-            take,
-          )}
-      </div>
-      <p className={isPhone ? 'hidden' : 'mt-4 text-sm text-dim'}>
-        {t('You can also drag a server from the panel in your browser into this window.')}
-      </p>
-    </Dialog>
   )
 }
 const machineState = (v: Vm) =>
@@ -528,7 +447,7 @@ export function HostDialog({ host, close }: { host: Partial<Host>; close: () => 
   const [v, setV] = useState(() => asInput(host))
   const [password, setPassword] = useState('')
   const [forget, setForget] = useState(false)
-  const [more, setMore] = useState(!!(host.jump || host.startup))
+  const [more, setMore] = useState(!!(host.jump || host.startup || host.key))
   const set = (p: Partial<HostInput>) => setV({ ...v, ...p })
   const groups = [...new Set(s.hosts.map((h) => h.group).filter(Boolean))]
   return (
@@ -577,16 +496,6 @@ export function HostDialog({ host, close }: { host: Partial<Host>; close: () => 
             onChange={(e) => set({ user: e.target.value })}
           />
         </Field>
-        <Field label={t('Key')}>
-          <Select
-            value={v.key ?? ''}
-            onChange={(e) => set({ key: e.target.value || null })}
-            options={[
-              { value: '', label: t('None, or from the SSH agent') },
-              ...s.keys.map((k) => ({ value: k.id, label: k.name })),
-            ]}
-          />
-        </Field>
         <Field
           label={t('Password')}
           hint={
@@ -619,6 +528,16 @@ export function HostDialog({ host, close }: { host: Partial<Host>; close: () => 
         </datalist>
         {more ? (
           <>
+            <Field label={t('Key')}>
+              <Select
+                value={v.key ?? ''}
+                onChange={(e) => set({ key: e.target.value || null })}
+                options={[
+                  { value: '', label: t('None, or from the SSH agent') },
+                  ...s.keys.map((k) => ({ value: k.id, label: k.name })),
+                ]}
+              />
+            </Field>
             <Field label={t('Connect through')} hint={t('Another host that can reach this one')}>
               <Select
                 value={v.jump ?? ''}
