@@ -44,6 +44,8 @@ pub struct App {
     pub(crate) pending_join: Mutex<Option<crate::minecraft::PendingJoin>>,
     /// The Minecraft process that the launcher started, so a second click joins it instead of starting another.
     pub(crate) mc_child: Mutex<Option<std::process::Child>>,
+    /// Downloads of the Minecraft launcher, shown on the Minecraft page.
+    pub(crate) mc_progress: Mutex<Option<crate::minecraft::McProgress>>,
     sftp: Mutex<HashMap<String, SftpSlot>>,
     panels: Mutex<HashMap<String, Arc<Client>>>,
     linking: Mutex<Option<CancellationToken>>,
@@ -181,6 +183,7 @@ impl App {
                 bridge: Mutex::default(),
                 pending_join: Mutex::default(),
                 mc_child: Mutex::default(),
+                mc_progress: Mutex::default(),
                 vault,
                 asker,
                 ssh,

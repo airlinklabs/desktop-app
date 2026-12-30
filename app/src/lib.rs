@@ -113,6 +113,18 @@ async fn mc_join(app: Core<'_>, panel: String, server: String) -> Result<Value> 
     app.mc_join(&panel, &server).await
 }
 #[tauri::command]
+async fn mc_versions(app: Core<'_>) -> Result<Value> {
+    app.mc_versions().await
+}
+#[tauri::command]
+async fn mc_install(app: Core<'_>, version: String) -> Result<Value> {
+    app.mc_install(&version).await
+}
+#[tauri::command]
+async fn mc_play(app: Core<'_>) -> Result<Value> {
+    app.mc_play().await
+}
+#[tauri::command]
 async fn vault_password(app: Core<'_>, password: Option<String>) -> Result<()> {
     slow(&app, move |a| a.vault.set_password(password.as_deref())).await
 }
@@ -843,6 +855,9 @@ pub fn run() {
             mc_install_mod,
             mc_launch,
             mc_join,
+            mc_versions,
+            mc_install,
+            mc_play,
             links_take,
             link_claim,
             link_open,

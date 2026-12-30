@@ -1,5 +1,6 @@
 import {
   Copy,
+  Download,
   ExternalLink,
   Gamepad2,
   Play,
@@ -17,12 +18,15 @@ import {
   connectMc,
   loadMc,
   loadMcServers,
+  loadVersions,
   type McServer,
   type McSettings,
   type McStatus,
+  type McVersion,
   mcError,
   mcServers,
   mcStatus,
+  mcVersions,
 } from '../lib/minecraft.ts'
 import { inPanel, serverConsole } from '../lib/open.ts'
 import { stateOf } from '../lib/state.ts'
@@ -40,6 +44,7 @@ import {
   Note,
   PageHeader,
   Panel,
+  Progress,
   Select,
   Toggle,
   toast,
@@ -57,11 +62,30 @@ const blank: McSettings = {
   java: '',
 }
 
+function stageName(stage: string) {
+  switch (stage) {
+    case 'version':
+      return t('version files')
+    case 'libraries':
+      return t('libraries')
+    case 'assets':
+      return t('game assets')
+    case 'fabric':
+      return t('Fabric')
+    case 'java':
+      return t('Java')
+    default:
+      return stage
+  }
+}
+
 export function Minecraft() {
   const status = mcStatus.use()
   const list = mcServers.use()
+  const versions = mcVersions.use()
   const error = mcError.use()
   const [draft, setDraft] = useState<McSettings | null>(null)
+  const [version, setVersion] = useState('')
   const [busy, setBusy] = useState<string | null>(null)
   const [loading, setLoading] = useState(false)
 
@@ -70,7 +94,16 @@ export function Minecraft() {
     try {
       const s = await loadMc()
       setDraft((d) => d ?? s.settings)
-      if (s.settings.enabled) await loadMcServers()
+      if (s.settings.enabled) {
+        await loadMcServers()
+        try {
+          await loadVersions()
+          const list = mcVersions.get()
+          setVersion((v) => v || list.find((x) => x.id === s.supportedGame)?.id || list[0]?.id || '')
+        } catch {
+          // The version list needs a network connection. The page still works with installed versions.
+        }
+      }
     } catch (e) {
       if (!quiet) toastError(e)
     } finally {
@@ -93,7 +126,14 @@ export function Minecraft() {
     }, 5000)
     return () => clearInterval(timer)
   }, [on])
-
+  // While the launcher downloads files, read the progress from the core.
+  useEffect(() => {
+    if (busy !== 'install') return
+    const timer = setInterval(() => {
+      void loadMc().catch(() => {})
+    }, 800)
+    return () => clearInterval(timer)
+  }, [busy])
   const s = draft ?? status?.settings ?? blank
   const set = (patch: Partial<McSettings>) => setDraft({ ...s, ...patch })
 
@@ -103,8 +143,12 @@ export function Minecraft() {
       const st = await call<McStatus>('mc_save_settings', { settings: next })
       mcStatus.set(st)
       setDraft(st.settings)
-      if (st.settings.enabled) await loadMcServers()
-      else mcServers.set([])
+      if (st.settings.enabled) {
+        await loadMcServers()
+        await loadVersions().catch(() => {})
+      } else {
+        mcServers.set([])
+      }
       toast(
         label === 'toggle'
           ? next.enabled
@@ -120,7 +164,7 @@ export function Minecraft() {
       setBusy(null)
     }
   }
-  const install = async () => {
+  const installMod = async () => {
     setBusy('mod')
     try {
       await call('mc_install_mod')
@@ -132,13 +176,43 @@ export function Minecraft() {
       setBusy(null)
     }
   }
-
+  const install = async () => {
+    if (!version) return
+    setBusy('install')
+    try {
+      const st = await call<McStatus>('mc_install', { version })
+      mcStatus.set(st)
+      setDraft(st.settings)
+      toast(t('Minecraft {version} is installed.', { version }))
+    } catch (e) {
+      toastError(e)
+      const st = await loadMc().catch(() => null)
+      if (st) setDraft(st.settings)
+    } finally {
+      setBusy(null)
+    }
+  }
+  const play = async () => {
+    setBusy('play')
+    try {
+      const st = await call<McStatus>('mc_save_settings', { settings: s })
+      mcStatus.set(st)
+      setDraft(st.settings)
+      const r = await call<{ launched: boolean; running: boolean }>('mc_play')
+      toast(r.launched ? t('Minecraft is starting.') : t('Minecraft is already open.'))
+      await loadMc().catch(() => {})
+    } catch (e) {
+      toastError(e)
+    } finally {
+      setBusy(null)
+    }
+  }
   return (
     <>
       <PageHeader
         icon={<Tile />}
         title={t('Minecraft')}
-        description={t('Join your Airlink servers from here and manage them inside the game.')}
+        description={t('Install Minecraft and join your Airlink servers.')}
         actions={
           <IconButton
             label={t('Refresh')}
@@ -155,19 +229,28 @@ export function Minecraft() {
             onChange={(enabled) => void write({ ...s, enabled }, 'toggle')}
             label={t('Minecraft integration')}
             hint={t(
-              'Adds an optional launcher and a local bridge. Your panel login stays in the vault and is never given to the game.',
+              'Adds the optional launcher, the Airlink mod and a local bridge. Your panel login stays in the vault and is never given to the game.',
             )}
           />
         </Panel>
 
         {on && (
           <>
-            {status && <Setup s={status} install={install} busy={!!busy} />}
+            {status && (
+              <Launcher
+                s={status}
+                versions={versions}
+                version={version}
+                setVersion={setVersion}
+                busy={busy}
+                install={install}
+                play={play}
+                pickVersion={(versionId) => void write({ ...s, versionId }, 'save')}
+              />
+            )}
             <Panel
               title={t('Launcher settings')}
-              description={t(
-                'The game folder is the one that the official Minecraft launcher uses, unless you choose another.',
-              )}
+              description={t('Memory, folder and Java for the installed game.')}
               actions={
                 <Button
                   variant="primary"
@@ -180,25 +263,15 @@ export function Minecraft() {
               }
             >
               <div className="grid gap-4 sm:grid-cols-2">
-                <Field label={t('Player name')} hint={t('3 to 16 letters, numbers or underscores')}>
+                <Field
+                  label={t('Player name')}
+                  hint={t('3 to 16 letters, numbers or underscores. Used offline.')}
+                >
                   <Input
                     value={s.username}
                     spellCheck={false}
                     autoComplete="off"
                     onChange={(e) => set({ username: e.target.value })}
-                  />
-                </Field>
-                <Field label={t('Fabric profile')} hint={t('Installed in the official launcher')}>
-                  <Select
-                    value={s.versionId}
-                    onChange={(e) => set({ versionId: e.target.value })}
-                    options={[
-                      { value: '', label: t('Newest Fabric profile') },
-                      ...(status?.profiles ?? []).map((p) => ({
-                        value: p.id,
-                        label: p.loader ? `Fabric ${p.loader} · Minecraft ${p.gameVersion}` : p.gameVersion,
-                      })),
-                    ]}
                   />
                 </Field>
                 <Field label={t('Memory in MB')} hint={t('Between 512 and 65536')}>
@@ -210,7 +283,10 @@ export function Minecraft() {
                     onChange={(e) => set({ memoryMb: Number(e.target.value) || 2048 })}
                   />
                 </Field>
-                <Field label={t('Java program')} hint={t('Empty uses Java from PATH or JAVA_HOME')}>
+                <Field
+                  label={t('Java program')}
+                  hint={t('Empty uses the Java runtime that Airlink downloads for the game.')}
+                >
                   <Input
                     value={s.java}
                     spellCheck={false}
@@ -222,7 +298,7 @@ export function Minecraft() {
                 <Field
                   className="sm:col-span-2"
                   label={t('Minecraft folder')}
-                  hint={t('Empty uses the usual folder of this system')}
+                  hint={t('Empty uses the Airlink folder. It keeps the game, libraries, assets and Java.')}
                 >
                   <Input
                     value={s.gameDir}
@@ -234,6 +310,8 @@ export function Minecraft() {
                 </Field>
               </div>
             </Panel>
+
+            {status && <Setup s={status} installMod={installMod} busy={!!busy} />}
 
             <section aria-label={t('Servers')} className="grid gap-3">
               <div className="flex items-center gap-3">
@@ -272,6 +350,113 @@ export function Minecraft() {
   )
 }
 
+function Launcher({
+  s,
+  versions,
+  version,
+  setVersion,
+  busy,
+  install,
+  play,
+  pickVersion,
+}: {
+  s: McStatus
+  versions: McVersion[]
+  version: string
+  setVersion: (v: string) => void
+  busy: string | null
+  install: () => Promise<void>
+  play: () => Promise<void>
+  pickVersion: (id: string) => void
+}) {
+  const progress = s.progress
+  const total = Math.max(progress?.total ?? 0, 1)
+  return (
+    <Panel
+      title={t('Launcher')}
+      description={t('Airlink installs Minecraft, Fabric and Java itself. Pick a version and press Install.')}
+    >
+      <div className="grid gap-4">
+        <div className="grid gap-4 sm:grid-cols-2">
+          <Field
+            label={t('Minecraft version to install')}
+            hint={t('The Airlink mod works with Minecraft {version}.', { version: s.supportedGame })}
+          >
+            <Select
+              value={version}
+              onChange={(e) => setVersion(e.target.value)}
+              options={
+                versions.length > 0
+                  ? versions.map((v) => ({
+                      value: v.id,
+                      label: v.id === s.supportedGame ? `${v.id} · ${t('with Airlink mod')}` : v.id,
+                    }))
+                  : [{ value: '', label: t('Loading versions…') }]
+              }
+            />
+          </Field>
+          <Field label={t('Installed version')} hint={t('Used by Play and Connect')}>
+            <Select
+              value={s.settings.versionId}
+              disabled={!!busy}
+              onChange={(e) => pickVersion(e.target.value)}
+              options={[
+                { value: '', label: t('Newest installed version') },
+                ...s.profiles.map((p) => ({
+                  value: p.id,
+                  label: p.loader ? `Fabric ${p.loader} · Minecraft ${p.gameVersion}` : p.gameVersion,
+                })),
+              ]}
+            />
+          </Field>
+        </div>
+        {progress && (
+          <div className="grid gap-1.5">
+            <Progress
+              value={Math.min(progress.done, total)}
+              max={total}
+              label={t('Installing {what}…', { what: stageName(progress.stage) })}
+            />
+            {progress.total > 1 && (
+              <span className="text-sm text-dim">
+                {t('{done} of {total}', { done: progress.done, total: progress.total })}
+              </span>
+            )}
+          </div>
+        )}
+        <div className="flex flex-wrap items-center gap-2">
+          <Button
+            icon={<Download className="size-4" />}
+            disabled={!!busy || !version}
+            onClick={() => void install()}
+          >
+            {busy === 'install' ? t('Installing…') : t('Install')}
+          </Button>
+          <Button
+            variant="primary"
+            icon={<Play className="size-4" />}
+            disabled={!!busy || s.profiles.length === 0}
+            onClick={() => void play()}
+          >
+            {busy === 'play' ? t('Starting…') : t('Play')}
+          </Button>
+          {s.gameRunning && <Badge tone="ok">{t('Game is open')}</Badge>}
+        </div>
+        {s.profiles.length === 0 && !progress && (
+          <Note>{t('No version is installed yet. Pick a Minecraft version and press Install.')}</Note>
+        )}
+        {s.profiles.length > 0 && (
+          <p className="text-sm text-dim">
+            {t(
+              'The mod joins a server on Connect. Normal Play starts the game with the Airlink server list.',
+            )}
+          </p>
+        )}
+      </div>
+    </Panel>
+  )
+}
+
 function Check({ ok, label, text }: { ok: boolean; label: string; text: string }) {
   return (
     <div className="flex items-start gap-2.5">
@@ -284,10 +469,9 @@ function Check({ ok, label, text }: { ok: boolean; label: string; text: string }
   )
 }
 
-function Setup({ s, install, busy }: { s: McStatus; install: () => Promise<void>; busy: boolean }) {
-  const hasFabric = s.profiles.length > 0
+function Setup({ s, installMod, busy }: { s: McStatus; installMod: () => Promise<void>; busy: boolean }) {
   return (
-    <Panel title={t('Setup')} description={t('What the launcher needs on this computer.')}>
+    <Panel title={t('Status')} description={t('What the launcher needs on this computer.')}>
       <div className="grid gap-4">
         <div className="grid gap-3.5 sm:grid-cols-2">
           <Check
@@ -305,46 +489,39 @@ function Setup({ s, install, busy }: { s: McStatus; install: () => Promise<void>
             text={
               s.modInstalled
                 ? t('Version {version} is ready in the mods folder.', { version: s.modVersion })
-                : t(
-                    'Not installed yet. It is copied into the mods folder when you connect or install it here.',
-                  )
+                : t('Not installed yet. It is copied into the mods folder when you install or play.')
             }
           />
           <Check
             ok={s.gameDirExists}
             label={t('Minecraft folder')}
-            text={s.gameDir || t('Not found. Set the folder in the launcher settings.')}
+            text={s.gameDir || t('Not created yet. It is created when you install a version or the mod.')}
           />
           <Check
-            ok={hasFabric}
-            label={t('Fabric profile')}
+            ok={s.profiles.length > 0}
+            label={t('Installed versions')}
             text={
-              hasFabric
-                ? t('{id}', { id: s.profiles[0]!.id })
-                : t(
-                    'No Fabric profile was found. Install Fabric for Minecraft 1.21.4 with the official launcher, then refresh.',
-                  )
+              s.profiles.length > 0
+                ? t('{n, plural, one {# version is} other {# versions are}} ready.', {
+                    n: s.profiles.length,
+                  })
+                : t('None yet. Install a version in the launcher panel above.')
             }
           />
         </div>
-        <Note kind={hasFabric ? 'info' : 'warn'}>
-          {t(
-            'The launcher starts Minecraft with an offline player name. Servers with online mode need the official launcher and a Microsoft account. Airlink servers still appear in the server list there, with the same Join and Manage screens from the mod.',
-          )}
-        </Note>
-        {!s.modInstalled && s.gameDirExists && (
-          <div>
-            <Button icon={<Wrench className="size-4" />} disabled={busy} onClick={() => void install()}>
-              {t('Install the mod now')}
-            </Button>
-          </div>
-        )}
         {s.gameRunning && (
           <Note kind="ok" title={t('Minecraft is open')}>
             {t(
               'Connect sends the server to the running game. It joins when you are at the title screen or in the server list.',
             )}
           </Note>
+        )}
+        {!s.modInstalled && s.gameDirExists && (
+          <div>
+            <Button icon={<Wrench className="size-4" />} disabled={busy} onClick={() => void installMod()}>
+              {t('Install the mod now')}
+            </Button>
+          </div>
         )}
       </div>
     </Panel>

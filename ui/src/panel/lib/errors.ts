@@ -10,19 +10,15 @@ const texts: Record<string, string> = {
   vault_locked: msg('Open the vault first.'),
   mc_off: msg('Minecraft integration is off. Turn it on in the Minecraft page.'),
   mc_no_game: msg('The Minecraft folder was not found. Set it in the Minecraft page.'),
-  mc_no_fabric: msg(
-    'No Fabric profile was found. Install Fabric for Minecraft 1.21.4 with the official launcher first.',
-  ),
-  mc_profile_missing: msg('The chosen Fabric profile is not in the Minecraft folder anymore.'),
-  mc_version_missing: msg('The Minecraft version file of this Fabric profile is missing.'),
-  mc_version_jar_missing: msg(
-    'The Minecraft version jar is missing. Start this version once with the official launcher.',
-  ),
-  mc_library_missing: msg(
-    'Some libraries of this version are missing. Start it once with the official launcher.',
-  ),
-  mc_java_missing: msg(
-    'Java could not be started. Install Java 21 or set the Java program in the Minecraft settings.',
+  mc_no_fabric: msg('No Minecraft version is installed. Install one on the Minecraft page first.'),
+  mc_profile_missing: msg('The chosen Minecraft version is not installed anymore.'),
+  mc_version_missing: msg('The Minecraft version file is missing. Install the version again.'),
+  mc_version_jar_missing: msg('The Minecraft version files are incomplete. Install the version again.'),
+  mc_library_missing: msg('Some libraries of this version are missing. Install the version again.'),
+  mc_java_missing: msg('Java could not be started. Check the Java program in the Minecraft settings.'),
+  mc_download: msg('A Minecraft file could not be downloaded. Check your connection and try again.'),
+  mc_mod_version: msg(
+    'The Airlink mod works with Minecraft 1.21.4. Install that version to connect to Airlink servers.',
   ),
   mc_bridge: msg('The local bridge for Minecraft could not start.'),
   mc_desktop_only: msg('The Minecraft launcher works on computers, not on phones.'),

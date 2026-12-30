@@ -16,6 +16,17 @@ export interface McProfile {
   gameVersion: string
   loader: string
 }
+export interface McProgress {
+  stage: string
+  detail: string
+  done: number
+  total: number
+}
+export interface McVersion {
+  id: string
+  type: string
+  released: string
+}
 export interface McServer {
   id: string
   shortId: string
@@ -43,10 +54,13 @@ export interface McStatus {
   bridgeFile: string
   gameRunning: boolean
   logFile: string
+  progress: McProgress | null
+  supportedGame: string
 }
 
 export const mcStatus = store<McStatus | null>(null)
 export const mcServers = store<McServer[]>([])
+export const mcVersions = store<McVersion[]>([])
 export const mcError = store<string | null>(null)
 
 export async function loadMc(): Promise<McStatus> {
@@ -62,6 +76,11 @@ export async function loadMcServers() {
   } catch (e) {
     mcError.set(errorText(e))
   }
+}
+
+export async function loadVersions() {
+  const r = await call<{ versions: McVersion[] }>('mc_versions')
+  mcVersions.set(r.versions)
 }
 
 /** Starts Minecraft with the mod and sends the join request, or passes it to the game that is already open. */

@@ -104,6 +104,7 @@ dependencies = [
  "bytes",
  "chacha20poly1305",
  "dirs",
+ "flate2",
  "futures-util",
  "getrandom 0.4.4",
  "hex",
@@ -122,8 +123,10 @@ dependencies = [
  "semver",
  "serde",
  "serde_json",
+ "sha1 0.10.7",
  "sha2 0.11.3",
  "socket2",
+ "tar",
  "tempfile",
  "thiserror 2.0.27",
  "tokio",
@@ -132,6 +135,7 @@ dependencies = [
  "tokio-util",
  "trash",
  "zeroize",
+ "zip",
 ]
 
 [[package]]
@@ -9351,6 +9355,7 @@ checksum = "2818a6b0a5ec71ca380f55ac6af397b26bfdb8e3764115e2e628245e096a6611"
 dependencies = [
  "constant_time_eq",
  "crc32fast",
+ "flate2",
  "getrandom 0.4.4",
  "indexmap 2.15.0",
  "libc",
