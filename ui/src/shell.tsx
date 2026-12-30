@@ -9,6 +9,7 @@ import {
   Folder,
   Settings as Gear,
   KeyRound,
+  MonitorPlay,
   PanelLeft,
   Plus,
   Server,
@@ -70,6 +71,7 @@ import { ConsolePane } from './panes/console.tsx'
 import { EditorPane } from './panes/editor.tsx'
 import { FilesPane } from './panes/files.tsx'
 import { Places } from './panes/places.tsx'
+import { ScreenPane } from './panes/screen.tsx'
 import { TermPane } from './panes/term.tsx'
 import { running, Tray } from './tray.tsx'
 import { Codes } from './views/codes.tsx'
@@ -82,6 +84,7 @@ import { UpdateButton, UpdateDialog } from './views/update.tsx'
 const icons: Record<Content['type'], ReactNode> = {
   term: <SquareTerminal />,
   console: <SquareCode />,
+  screen: <MonitorPlay />,
   files: <Folder />,
   editor: <FileText />,
 }
@@ -91,9 +94,11 @@ const placeOf = (c: Content): Place | null =>
     ? c.place
     : c.type === 'console'
       ? { kind: 'server', panel: c.panel, id: c.id }
-      : c.target.kind === 'host' || c.target.kind === 'local'
-        ? c.target
-        : null
+      : c.type === 'screen'
+        ? null
+        : c.target.kind === 'host' || c.target.kind === 'local'
+          ? c.target
+          : null
 /** What makes sense next to a pane. */
 function beside(p: Pane): (MenuItem | false)[] {
   const c = p.content
@@ -323,7 +328,9 @@ function usePhone() {
   const mode = useMode()
   const { panes } = tabs.use()
   const moving = transfers.use().some(running)
-  const open = Object.values(panes).filter((p) => p.content.type === 'term' || p.content.type === 'console')
+  const open = Object.values(panes).filter(
+    (p) => p.content.type === 'term' || p.content.type === 'console' || p.content.type === 'screen',
+  )
   const busy = open.length > 0 || moving
   useEffect(() => {
     if (!isPhone) return
@@ -693,6 +700,7 @@ function Panes() {
             <div className={clsx('min-h-0 flex-1', sizing && 'pointer-events-none')}>
               {p.content.type === 'term' && <TermPane {...props} />}
               {p.content.type === 'console' && <ConsolePane {...props} />}
+              {p.content.type === 'screen' && <ScreenPane {...props} />}
               {p.content.type === 'files' && <FilesPane {...props} />}
               {p.content.type === 'editor' && <EditorPane {...props} />}
             </div>

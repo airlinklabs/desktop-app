@@ -405,6 +405,42 @@ impl Client {
         }
     }
 
+    /// The screen of a virtual machine. Raw VNC (the RFB protocol) goes both ways between the panel and the
+    /// viewer in the window; this only carries the bytes and understands none of them.
+    pub async fn screen(&self, vm: &str, mut rx: mpsc::Receiver<In>, out: Output) -> Result<Option<u32>> {
+        let url = format!("{}/api/v1/vms/{vm}/screen", self.panel.url);
+        let mut ws = self.socket(&url, &self.panel.token, Duration::from_secs(15)).await?;
+        out.note(Note::Live);
+        let mut beat = tokio::time::interval(Duration::from_secs(25));
+        loop {
+            tokio::select! {
+                m = async { out.flow.room().await; ws.next().await } => match m {
+                    Some(Ok(Message::Binary(b))) => out.data(b),
+                    Some(Ok(Message::Close(c))) => {
+                        let why = c.map(|c| c.reason.to_string()).filter(|c| !c.is_empty());
+                        return Err(err(why.as_deref().unwrap_or("vm_off")));
+                    }
+                    Some(Ok(_)) => {}
+                    Some(Err(_)) | None => return Err(err("connection_lost")),
+                },
+                m = rx.recv() => match m {
+                    Some(In::Data(b)) => {
+                        for part in b.chunks(16 << 10) {
+                            let part = Message::Binary(b.slice_ref(part));
+                            ws.send(part).await.map_err(|e| fail("connection_lost", e))?;
+                        }
+                    }
+                    // A screen has no terminal size.
+                    Some(_) => {}
+                    None => return Ok(None),
+                },
+                _ = beat.tick() => {
+                    let _ = ws.send(Message::Ping(Default::default())).await;
+                }
+            }
+        }
+    }
+
     /// The console of a server or website. It continues where it stopped after a break, and only ends on request.
     pub async fn console(
         &self,

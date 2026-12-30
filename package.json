@@ -37,6 +37,7 @@
     "@fontsource-variable/geist": "^5.0.0",
     "@fontsource-variable/geist-mono": "^5.0.0",
     "@lezer/highlight": "^1.2.5",
+    "@novnc/novnc": "^1.6.0",
     "@tanstack/react-virtual": "^3.15.4",
     "@tauri-apps/api": "^2.13.0",
     "@tauri-apps/plugin-clipboard-manager": "^2.5.0",

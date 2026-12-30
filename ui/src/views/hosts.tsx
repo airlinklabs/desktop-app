@@ -1,6 +1,7 @@
 import {
   ExternalLink,
   Folder,
+  MonitorPlay,
   Plus,
   RotateCw,
   Search,
@@ -15,7 +16,7 @@ import { carry } from '../lib/dock.ts'
 import { useDrop } from '../lib/drag.ts'
 import { call, codeOf, type Host, type HostInput, type Panel, type Vm } from '../lib/ipc.ts'
 import { connecting } from '../lib/links.ts'
-import { inPanel, localShell, machine, serial, shell } from '../lib/open.ts'
+import { inPanel, localShell, machine, screen, serial, shell } from '../lib/open.ts'
 import { isPhone, useNarrow } from '../lib/phone.ts'
 import { stateOf } from '../lib/state.ts'
 import { tabs } from '../lib/tabs.ts'
@@ -344,6 +345,11 @@ function Card({ x, edit }: { x: Thing; edit: (h: Partial<Host>) => void }) {
       : x.kind === 'vm'
         ? [
             ...ways,
+            {
+              label: t('Screen'),
+              icon: <MonitorPlay />,
+              onClick: () => void screen(x.panel.id, x.vm),
+            },
             {
               label: t('Serial console'),
               icon: <SquareCode />,

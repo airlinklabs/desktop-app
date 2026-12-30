@@ -18,6 +18,7 @@ export const serverConsole = (p: string, s: Pick<Server, 'id' | 'name'>, where: 
   openOnce({ type: 'console', panel: p, id: s.id }, s.name, where)
 export const serial = (p: string, v: Vm) =>
   open({ type: 'term', target: { kind: 'serial', panel: p, vm: v.id } }, v.name)
+export const screen = (p: string, v: Vm) => openOnce({ type: 'screen', panel: p, vm: v.id }, v.name)
 
 /** The saved host of a virtual machine. Offers to open a port when SSH cannot be reached from outside. */
 export async function machine(panel: string, vm: string): Promise<string | null> {

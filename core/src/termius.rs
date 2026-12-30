@@ -111,11 +111,8 @@ impl rusty_leveldb::Cmp for IdbCmp {
 
 fn scan_copy(dir: &Path) -> Result<Vec<Vec<u8>>> {
     use rusty_leveldb::{LdbIterator, Options};
-    let opt = Options {
-        create_if_missing: false,
-        cmp: std::rc::Rc::new(Box::new(IdbCmp)),
-        ..Options::default()
-    };
+    let opt =
+        Options { create_if_missing: false, cmp: std::rc::Rc::new(Box::new(IdbCmp)), ..Options::default() };
     let mut db = rusty_leveldb::DB::open(dir, opt).map_err(|e| fail("termius_unreadable", e))?;
     let mut values = vec![];
     let mut it = db.new_iter().map_err(|e| fail("termius_unreadable", e))?;

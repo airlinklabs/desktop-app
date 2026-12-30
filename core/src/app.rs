@@ -620,6 +620,11 @@ impl App {
         let w = self.sessions.add(sink);
         Ok(self.sessions.run(w, |rx, out| async move { c.serial(&vm, rx, out).await }))
     }
+    pub fn open_screen(&self, panel: &str, vm: String, sink: Sink) -> Result<String> {
+        let c = self.panel(panel)?;
+        let w = self.sessions.add(sink);
+        Ok(self.sessions.run(w, |rx, out| async move { c.screen(&vm, rx, out).await }))
+    }
     pub fn open_console(&self, panel: &str, server: String, sink: Sink) -> Result<String> {
         let c = self.panel(panel)?;
         let w = self.sessions.add(sink);

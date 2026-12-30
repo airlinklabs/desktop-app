@@ -263,6 +263,10 @@ enum Target {
         panel: String,
         vm: String,
     },
+    Screen {
+        panel: String,
+        vm: String,
+    },
     Console {
         panel: String,
         id: String,
@@ -291,12 +295,18 @@ async fn term_open(
         Target::Local => app.open_local((cols, rows), sink),
         Target::Host { id } => app.open_shell(&id, (cols, rows), sink).await,
         Target::Serial { panel, vm } => app.open_serial(&panel, id(&vm)?.into(), sink),
+        Target::Screen { panel, vm } => app.open_screen(&panel, id(&vm)?.into(), sink),
         Target::Console { panel, id: s } => app.open_console(&panel, id(&s)?.into(), sink),
         Target::Guest { code } => app.open_guest(code, sink),
     }
 }
 #[tauri::command]
 async fn term_send(app: Core<'_>, id: String, data: String) -> Result<()> {
+    app.sessions.send(&id, In::Data(data.into())).await
+}
+/// Raw input for a VM screen (VNC). It is binary, so it does not go through `term_send`.
+#[tauri::command]
+async fn screen_send(app: Core<'_>, id: String, data: Vec<u8>) -> Result<()> {
     app.sessions.send(&id, In::Data(data.into())).await
 }
 #[tauri::command]
@@ -751,6 +761,7 @@ pub fn run() {
             editors,
             term_open,
             term_send,
+            screen_send,
             term_size,
             term_drawn,
             term_close,

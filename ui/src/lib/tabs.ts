@@ -3,8 +3,9 @@ import type { Place, Target } from './ipc.ts'
 
 /** A tab holds several panes. Each one can stand on any side of any other. */
 export type Content =
-  | { type: 'term'; target: Exclude<Target, { kind: 'console' }>; run?: string }
+  | { type: 'term'; target: Exclude<Target, { kind: 'console' | 'screen' }>; run?: string }
   | { type: 'console'; panel: string; id: string }
+  | { type: 'screen'; panel: string; vm: string }
   | { type: 'files'; place: Place; path: string }
   | { type: 'editor'; place: Place; path: string }
 export interface Pane {

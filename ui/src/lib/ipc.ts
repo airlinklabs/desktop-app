@@ -173,6 +173,7 @@ export type Target =
   | { kind: 'local' }
   | { kind: 'host'; id: string }
   | { kind: 'serial'; panel: string; vm: string }
+  | { kind: 'screen'; panel: string; vm: string }
   | { kind: 'console'; panel: string; id: string }
   | { kind: 'guest'; code: string }
 export type Note =
@@ -231,3 +232,16 @@ export function openTerminal(
     m instanceof ArrayBuffer ? on.data?.(new Uint8Array(m)) : on.note(m as unknown as Note)
   return call<string>('term_open', { target, ...size, out })
 }
+
+/** The screen of a VM, as raw VNC bytes. The viewer feeds them to noVNC and sends its input back. */
+export function openScreen(
+  panel: string,
+  vm: string,
+  on: { data: (b: ArrayBuffer) => void; note: (n: Note) => void },
+) {
+  const out = new Channel<ArrayBuffer | Note>()
+  out.onmessage = (m) => (m instanceof ArrayBuffer ? on.data(m) : on.note(m as unknown as Note))
+  return call<string>('term_open', { target: { kind: 'screen', panel, vm }, cols: 0, rows: 0, out })
+}
+export const sendScreen = (id: string, data: ArrayBuffer) =>
+  call('screen_send', { id, data: Array.from(new Uint8Array(data)) })
