@@ -1,5 +1,9 @@
 # Changes
 
+## [0.9.2]
+
+- Android: servers with Geyser now offer to join. The app asked the panel for something that its key may not see, and therefore found none
+
 ## [0.9.1]
 
 - Minecraft on the computer: sign in with Microsoft in the settings. A right click on a server then starts the right version and joins it, also on servers with online mode

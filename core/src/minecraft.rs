@@ -3,6 +3,7 @@
 
 use crate::app::App;
 use crate::error::{Result, err, fail};
+use crate::files::{Entry, Place};
 use crate::launcher::{self, Busy, Launcher, Player, Work};
 use crate::microsoft;
 use crate::util::{lock, random};
@@ -101,17 +102,40 @@ pub struct PhoneServer {
     pub host: String,
     pub port: u16,
 }
-/// The port for players on phones, from a server and the setups that the panel knows of it
-fn phone_port(server: &Value, setups: &Value) -> Option<u16> {
-    let image = server["image"]["name"].as_str().unwrap_or_default().to_ascii_lowercase();
-    if image.contains("bedrock") {
-        return server["address"]["port"].as_u64()?.try_into().ok().filter(|p| *p > 0);
+/// The port that Geyser opens for players on phones, from its `config.yml`. `java` is the port of the server itself.
+fn geyser_port(config: &str, java: Option<u16>) -> Option<u16> {
+    let mut inside = false;
+    let (mut port, mut clone) = (None, false);
+    for line in config.lines() {
+        let line = line.split(" #").next().unwrap_or_default().trim_end();
+        let text = line.trim_start();
+        if text.is_empty() || text.starts_with('#') {
+            continue;
+        }
+        let (key, value) = text.split_once(':').unwrap_or((text, ""));
+        let value = value.trim().trim_matches(['"', '\'']);
+        if line.len() == text.len() {
+            inside = key == "bedrock";
+        } else if inside && key == "port" && port.is_none() {
+            port = value.parse().ok().filter(|p| *p > 0);
+        } else if inside && key == "clone-remote-port" {
+            clone = value == "true";
+        }
     }
-    let all = setups["setups"].as_array()?;
-    let port = &all.iter().find(|x| x["id"] == "geyser" && x["installed"] == true)?["values"]["port"];
-    // From a file of the server, where it can also stand as a text
-    let port = port.as_u64().or_else(|| port.as_str()?.trim().parse().ok())?;
-    port.try_into().ok().filter(|p| *p > 0)
+    if clone { java } else { port }
+}
+/// Whether a server is made for the Minecraft of phones. The panel only tells the name of its egg.
+fn is_bedrock(server: &Value) -> bool {
+    let name = server["image"]["name"].as_str().unwrap_or_default().to_ascii_lowercase();
+    ["bedrock", "pocketmine", "nukkit"].iter().any(|x| name.contains(x))
+}
+/// Whether a server could have Geyser: Minecraft of the Java Edition, or a proxy in front of it
+fn maybe_geyser(server: &Value) -> bool {
+    let image = &server["image"];
+    let name = image["name"].as_str().unwrap_or_default().to_ascii_lowercase();
+    image["players"] == true
+        || image["features"].as_array().is_some_and(|f| f.iter().any(|x| x == "eula"))
+        || ["velocity", "bungee", "waterfall"].iter().any(|x| name.contains(x))
 }
 /// The address goes into the command line of the game and comes from a panel, so only an address may pass.
 fn plain_address(a: &str) -> bool {
@@ -677,17 +701,21 @@ impl App {
         let panels = self.vault.read(|d| d.panels.iter().map(|p| p.id.clone()).collect::<Vec<_>>())?;
         let mut out = vec![];
         for panel in panels {
-            let (Ok(c), Ok(all)) = (self.panel(&panel), self.overview(&panel).await) else { continue };
+            let Ok(all) = self.overview(&panel).await else { continue };
             for s in all["servers"].as_array().into_iter().flatten() {
                 let Some(id) = s["id"].as_str().filter(|id| check_id(id).is_ok()) else { continue };
-                let java = s["image"]["features"].as_array().is_some_and(|f| f.iter().any(|x| x == "eula"));
-                let setups = if java && phone_port(s, &Value::Null).is_none() {
-                    c.api("GET", &format!("/servers/{id}/minecraft/setups"), None).await.unwrap_or_default()
-                } else {
-                    Value::Null
-                };
                 let host = s["address"]["host"].as_str().unwrap_or_default();
-                if let Some(port) = phone_port(s, &setups).filter(|_| plain_address(host)) {
+                let port =
+                    s["address"]["port"].as_u64().and_then(|p| u16::try_from(p).ok()).filter(|p| *p > 0);
+                let port = if is_bedrock(s) {
+                    port
+                } else if maybe_geyser(s) {
+                    let place = Place::Server { panel: panel.clone(), id: id.into() };
+                    self.geyser(&place).await.and_then(|c| geyser_port(&c, port))
+                } else {
+                    None
+                };
+                if let Some(port) = port.filter(|_| plain_address(host)) {
                     out.push(PhoneServer {
                         id: id.into(),
                         panel: panel.clone(),
@@ -699,6 +727,25 @@ impl App {
             }
         }
         Ok(out)
+    }
+    /// The settings of Geyser on a server that has it. Read from its files, because the key of this app may do that,
+    /// but may not ask the panel for plugins.
+    async fn geyser(&self, place: &Place) -> Option<String> {
+        let fs = self.fs(place).await.ok()?;
+        let is = |e: &Entry| e.name.to_ascii_lowercase().starts_with("geyser");
+        for (jars, configs) in [("/plugins", "/plugins"), ("/mods", "/config")] {
+            let Ok(all) = fs.list(jars).await else { continue };
+            if !all.iter().any(|e| is(e) && e.name.ends_with(".jar")) {
+                continue;
+            }
+            let all = if jars == configs { all } else { fs.list(configs).await.ok()? };
+            for e in all.iter().filter(|e| is(e) && e.dir) {
+                if let Ok(t) = self.read_text(place, &format!("{configs}/{}/config.yml", e.name)).await {
+                    return Some(t.text);
+                }
+            }
+        }
+        None
     }
 
     // ── What the bridge calls ──────────────────────────────────────────────
@@ -830,15 +877,18 @@ mod tests {
         app.mc_shutdown();
     }
     #[test]
-    fn phones_join_bedrock_and_geyser_only() {
-        let server = |image: &str| json!({ "image": { "name": image }, "address": { "port": 25565 } });
-        let geyser = |installed: bool, port: Value| json!({ "setups": [{ "id": "via" }, { "id": "geyser", "installed": installed, "values": { "port": port } }] });
-        assert_eq!(phone_port(&server("Minecraft Bedrock"), &Value::Null), Some(25565));
-        assert_eq!(phone_port(&server("Paper"), &geyser(true, json!(19132))), Some(19132));
-        assert_eq!(phone_port(&server("Paper"), &geyser(true, json!("19133"))), Some(19133));
-        assert_eq!(phone_port(&server("Paper"), &geyser(false, json!(19132))), None);
-        assert_eq!(phone_port(&server("Paper"), &geyser(true, json!(70000))), None);
-        assert_eq!(phone_port(&server("Paper"), &Value::Null), None);
+    fn finds_the_port_for_phones() {
+        let new = "# Geyser\njava:\n  auth-type: floodgate\nbedrock:\n  # The port\n  address: 0.0.0.0\n  port: 25580 # free\n\nadvanced:\n  bedrock:\n    port: 1\n";
+        assert_eq!(geyser_port(new, Some(25565)), Some(25580));
+        let old = "bedrock:\n  port: 19132\n  clone-remote-port: true\nremote:\n  port: 25565\n";
+        assert_eq!(geyser_port(old, Some(25570)), Some(25570));
+        assert_eq!(geyser_port("bedrock:\n  port: 70000\n", Some(1)), None);
+        assert_eq!(geyser_port("remote:\n  port: 25565\n", Some(1)), None);
+        let server = |name: &str, eula: bool| json!({ "image": { "name": name, "features": if eula { vec!["eula"] } else { vec![] } } });
+        assert!(maybe_geyser(&server("Paper", true)) && maybe_geyser(&server("Velocity", false)));
+        assert!(!maybe_geyser(&server("Node.js", false)));
+        assert!(is_bedrock(&server("Vanilla Bedrock", false)) && is_bedrock(&server("PocketMine-MP", false)));
+        assert!(!is_bedrock(&server("Paper", true)));
     }
     #[test]
     fn only_addresses_reach_the_command_line() {
