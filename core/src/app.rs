@@ -209,10 +209,11 @@ impl App {
     // ── Vault ─────────────────────────────────────────────────────────────────
     /// Everything saved, without a single secret.
     pub fn saved(&self) -> Result<Value> {
-        let password = self.vault.has_password();
+        let (password, tokens) = (self.vault.has_password(), self.vault.tokens());
         self.vault.read(|d| {
             json!({
                 "masterPassword": password,
+                "tokens": tokens,
                 "hosts": d.hosts.iter().map(|h| json!({
                     "id": h.id, "name": h.name, "group": h.group, "address": h.address, "port": h.port,
                     "user": h.user, "hasPassword": h.password.is_some(), "key": h.key, "jump": h.jump,
@@ -373,6 +374,26 @@ impl App {
             d.keys.push(k);
             Ok(())
         })
+    }
+    /// A key that only works together with a security key, for example a YubiKey
+    pub async fn token_key(&self, name: &str, verify: bool) -> Result<()> {
+        self.vault.read(|_| ())?;
+        let k = self.ssh.fido.ssh_key(name, verify).await?;
+        self.vault.change(|d| {
+            d.keys.push(k);
+            Ok(())
+        })
+    }
+    /// From now on this security key opens the vault, as well as the master password.
+    pub async fn add_token(&self, name: &str) -> Result<()> {
+        let (salt, not) = self.vault.token_salt()?;
+        let (credential, secret) = self.ssh.fido.new_secret(name, not, salt).await?;
+        self.vault.add_token(name, credential, salt, secret)
+    }
+    pub async fn unlock_with_token(&self) -> Result<()> {
+        let (salt, ids) = self.vault.tokens_there()?;
+        let (id, secret) = self.ssh.fido.secret(ids, salt).await?;
+        self.vault.unlock_with_token(&id, &secret)
     }
     pub fn import_key(&self, name: &str, text: &str, passphrase: Option<&str>, keep: bool) -> Result<()> {
         let k = crate::keys::import(name, text, passphrase, keep)?;

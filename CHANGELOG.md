@@ -1,5 +1,10 @@
 # Changes
 
+## [Unreleased]
+
+- YubiKey for SSH: create a key on it under Keys. Signing in then needs a touch, and its PIN if you want. Keys from `ssh-keygen -t ed25519-sk` can be imported
+- YubiKey for the vault: in the settings under Security, next to a master password that still works if the YubiKey is lost
+
 ## [0.9.0]
 
 - Minecraft moved into the settings and is much smaller there. The page of its own is gone

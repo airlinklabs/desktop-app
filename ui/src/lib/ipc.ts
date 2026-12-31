@@ -91,6 +91,8 @@ export interface Around {
 }
 export interface Saved {
   masterPassword: boolean
+  /** YubiKeys that open the vault too */
+  tokens: { id: string; name: string }[]
   hosts: Host[]
   keys: Key[]
   snippets: Snippet[]
@@ -127,7 +129,16 @@ export interface ForwardState {
 }
 export interface Question {
   id: string
-  kind: 'hostNew' | 'hostChanged' | 'password' | 'passphrase' | 'interactive' | 'conflict' | 'guest'
+  kind:
+    | 'hostNew'
+    | 'hostChanged'
+    | 'password'
+    | 'passphrase'
+    | 'interactive'
+    | 'token'
+    | 'tokenPin'
+    | 'conflict'
+    | 'guest'
   about: string
   detail: Record<string, any>
   fields: { label: string; echo: boolean }[]

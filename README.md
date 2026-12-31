@@ -16,6 +16,7 @@ SSH, files, port forwarding and the consoles of [Airlink](https://github.com/pik
 - **Share a host:** an encrypted code with a password adds a host with its login to somebody else's app
 - **Up to date:** new versions are loaded in the background and installed when you quit the app. A phone asks first
 - **Encrypted:** hosts, passwords and keys lie in a vault. Its key is kept by the system, or by a master password
+- **YubiKey:** sign in to SSH hosts with a key that never leaves it, and open the vault with a touch and its PIN. Over USB, and on a phone over NFC too. Other security keys with FIDO2 work on computers
 - English and German, light and dark
 
 ## Install

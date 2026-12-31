@@ -1,5 +1,6 @@
 //! Against the OpenSSH server of this computer. Skipped where there is none.
 #![cfg(unix)]
+mod key;
 
 use airlink_desktop_core::app::{App, HostInput};
 use airlink_desktop_core::ask::{Answer, Event, Kind};
@@ -90,8 +91,12 @@ async fn setup() -> Option<Setup> {
     let emit = Arc::new(move |e: Event| {
         if let Event::Question(q) = e {
             k2.lock().unwrap().push(q.kind);
+            if q.kind == Kind::Token {
+                return;
+            }
             let yes = Some(Answer { values: vec![c2.lock().unwrap().clone()], remember: false });
-            let answer = if matches!(q.kind, Kind::HostNew | Kind::Conflict) { yes } else { None };
+            let answer =
+                if matches!(q.kind, Kind::HostNew | Kind::Conflict | Kind::TokenPin) { yes } else { None };
             a2.lock().unwrap().as_ref().unwrap().asker.answer(&q.id, answer);
         }
     });
@@ -407,4 +412,56 @@ async fn ports_and_jumps() {
     s.app.close_host(&s.host).await;
     let r = tokio::time::timeout(Duration::from_secs(5), s.app.conn(&s.host)).await.unwrap();
     assert!(r.is_err_and(|e| e.is("jump_loop")));
+}
+
+/// The server checks the signatures, so they are right in the eyes of OpenSSH.
+#[tokio::test]
+async fn signs_in_with_a_security_key() {
+    let Some(s) = setup().await else { return };
+    for (n, (algorithm, verify)) in [(-8, false), (-7, false), (-8, true)].into_iter().enumerate() {
+        let k = key::Key::new(key::Model { pin: None, algorithm, ..key::YUBIKEY });
+        let k = if verify { key::Key::new(key::YUBIKEY) } else { k };
+        s.app.ssh.fido.set_reader(key::Ports::with(&[&k]).reader());
+        let name = format!("token{n}");
+        *s.choice.lock().unwrap() = "123456".into();
+        s.app.token_key(&name, verify).await.unwrap();
+        let (id, public, private) = s
+            .app
+            .vault
+            .read(|d| d.keys.last().map(|k| (k.id.clone(), k.public.clone(), k.private.clone())))
+            .unwrap()
+            .unwrap();
+        assert!(public.starts_with(if algorithm == -8 { "sk-ssh-ed25519@" } else { "sk-ecdsa-sha2-" }));
+        // The file is one of OpenSSH.
+        let file = s.dir.path().join(&name);
+        std::fs::write(&file, &private).unwrap();
+        std::fs::set_permissions(&file, std::os::unix::fs::PermissionsExt::from_mode(0o600)).unwrap();
+        let out = Command::new("ssh-keygen").arg("-y").arg("-f").arg(&file).output().unwrap();
+        let theirs = String::from_utf8(out.stdout).unwrap();
+        assert_eq!(theirs.split(' ').nth(1).map(str::trim), public.split(' ').nth(1));
+        // After the PIN this one takes the touch for granted.
+        assert!(verify || k.touches() == 1);
+
+        let allowed = format!("{}{public}", if verify { "verify-required " } else { "" });
+        let server = sshd(s.dir.path(), &name, free_port(), &allowed);
+        let host = s.app.save_host(input(&name, server.1, Some(id.clone()), None)).await.unwrap();
+        let (out, mut rx) = sink();
+        let shell = s.app.open_shell(&host, (80, 24), out).await.unwrap();
+        s.app.sessions.send(&shell, In::Data("echo in$((1+1))\n".into())).await.unwrap();
+        until(&mut rx, "in2").await;
+        let touches = k.touches();
+        assert!(verify || touches == 2);
+
+        // A server that does not know the key costs no touch.
+        let stranger = s.app.save_host(input("stranger", s.server.1, Some(id), None)).await.unwrap();
+        let (out, _rx) = sink();
+        assert!(s.app.open_shell(&stranger, (80, 24), out).await.is_err());
+        assert_eq!(k.touches(), touches);
+        // Another security key does not help.
+        s.app.ssh.close(&host).await;
+        s.app.ssh.fido.set_reader(key::Ports::with(&[&key::Key::new(key::YUBIKEY)]).reader());
+        let (out, _rx) = sink();
+        let e = s.app.open_shell(&host, (80, 24), out).await.unwrap_err();
+        assert!(e.is("token_other"), "{e}");
+    }
 }

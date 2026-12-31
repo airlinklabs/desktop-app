@@ -1,11 +1,12 @@
 import './styles.css'
 import { Tooltip } from '@base-ui/react/tooltip'
+import { Usb } from 'lucide-react'
 import { type ReactNode, StrictMode, useEffect, useState } from 'react'
 import { createRoot } from 'react-dom/client'
 import { begin, listen, opened, system } from './lib/core.ts'
 import { receive } from './lib/drag.ts'
 import { codes } from './lib/errors.ts'
-import { call, type Status } from './lib/ipc.ts'
+import { call, codeOf, type Status } from './lib/ipc.ts'
 import { carryLink } from './lib/links.ts'
 import { listenShares } from './lib/share.ts'
 import { applyTheme } from './lib/theme.ts'
@@ -23,6 +24,7 @@ import {
   Messages,
   Note,
   PasswordInput,
+  useAction,
 } from './panel/ui/core.tsx'
 import { Questions } from './questions.tsx'
 import { Safe } from './safe.tsx'
@@ -122,8 +124,29 @@ function Gate({ status }: { status: Status | null }) {
 }
 function Unlock({ reset }: { reset: ReactNode }) {
   const [password, setPassword] = useState('')
+  const { token } = system.use()
+  const key = useAction(async () => {
+    try {
+      await call('vault_unlock_token')
+    } catch (e) {
+      if (codeOf(e) === 'cancelled') return
+      throw e
+    }
+    await opened()
+  })
   return (
     <Frame title={t('Unlock the vault')}>
+      {token && (
+        <Button
+          variant="primary"
+          className="w-full"
+          icon={<Usb className="size-4" />}
+          busy={key.busy}
+          onClick={() => key.run()}
+        >
+          {t('Unlock with YubiKey')}
+        </Button>
+      )}
       <Form
         submit={t('Unlock')}
         footer={reset}
@@ -134,7 +157,7 @@ function Unlock({ reset }: { reset: ReactNode }) {
       >
         <Field label={t('Master password')}>
           <PasswordInput
-            autoFocus
+            autoFocus={!token}
             required
             autoComplete="off"
             value={password}

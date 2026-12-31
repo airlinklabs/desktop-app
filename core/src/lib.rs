@@ -3,6 +3,7 @@ pub mod ask;
 pub mod config;
 pub mod editor;
 pub mod error;
+pub mod fido;
 pub mod files;
 pub mod forward;
 pub mod keys;

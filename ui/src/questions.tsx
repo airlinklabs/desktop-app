@@ -1,3 +1,4 @@
+import { Usb } from 'lucide-react'
 import { type ReactNode, useState } from 'react'
 import { answer, questions } from './lib/core.ts'
 import type { Question } from './lib/ipc.ts'
@@ -66,6 +67,36 @@ function Ask({ q }: { q: Question }) {
       </Dialog>
     )
   }
+  if (q.kind === 'token')
+    return (
+      <Dialog
+        open
+        onClose={no}
+        plain
+        title={d.phone ? t('Hold your YubiKey to the phone') : t('Touch your YubiKey')}
+      >
+        <div className="grid gap-4">
+          <div className="flex items-center gap-4">
+            <Usb className="size-8 flex-none animate-pulse text-dim" />
+            <div>
+              {q.about && <p className="font-medium">{q.about}</p>}
+              <p className="text-dim">
+                {d.phone
+                  ? t(
+                      'Hold it to the back of the phone until this closes. NFC has to be on. Or plug it in and touch it.',
+                    )
+                  : t('Plug it in and touch it when it blinks.')}
+              </p>
+            </div>
+          </div>
+          <div className="flex justify-end">
+            <Button autoFocus onClick={no}>
+              {t('Cancel')}
+            </Button>
+          </div>
+        </div>
+      </Dialog>
+    )
   if (q.kind === 'guest')
     return (
       <Dialog open onClose={no} plain title={t('Let {name} see your terminal?', { name: q.about })}>
@@ -135,8 +166,10 @@ function Ask({ q }: { q: Question }) {
       </Dialog>
     )
   }
-  const title =
-    q.kind === 'passphrase'
+  const pin = q.kind === 'tokenPin'
+  const title = pin
+    ? t('PIN of your YubiKey')
+    : q.kind === 'passphrase'
       ? t('Passphrase of the key {name}', { name: q.about })
       : q.kind === 'password'
         ? t('Password for {user} on {name}', { user: d.user, name: q.about })
@@ -150,7 +183,18 @@ function Ask({ q }: { q: Question }) {
           yes()
         }}
       >
-        {d.again && <Note kind="bad">{t('That was not right. Try again.')}</Note>}
+        {d.again && (
+          <Note kind="bad">
+            {t('That was not right. Try again.')}{' '}
+            {typeof d.left === 'number' &&
+              t('{n, plural, one {# try is left, then it is blocked.} other {# tries are left.}}', {
+                n: d.left,
+              })}
+          </Note>
+        )}
+        {pin && (
+          <p className="text-dim">{t('The FIDO2 PIN that you chose for it, not your master password.')}</p>
+        )}
         {/* Words of the server. Shown as they are, and marked as such. */}
         {[d.name, d.instructions].filter(Boolean).map((x: string) => (
           <p key={x} className="whitespace-pre-wrap text-dim">
@@ -159,7 +203,8 @@ function Ask({ q }: { q: Question }) {
         ))}
         {q.fields.map((f, i) => {
           const set = (v: string) => setValues(values.with(i, v))
-          const label = f.label || (q.kind === 'passphrase' ? t('Passphrase') : t('Password'))
+          const label =
+            f.label || (pin ? t('PIN') : q.kind === 'passphrase' ? t('Passphrase') : t('Password'))
           return (
             <Field key={i} label={label}>
               {f.echo ? (

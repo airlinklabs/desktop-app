@@ -20,6 +20,7 @@ import { isPhone } from './phone.ts'
 /** What the core knows, kept up to date by its events. */
 const nothing: Saved = {
   masterPassword: false,
+  tokens: [],
   hosts: [],
   keys: [],
   snippets: [],
@@ -28,8 +29,16 @@ const nothing: Saved = {
   panels: [],
   devices: [],
 }
-export const system = store<{ status: Status | null; os: string; version: string; error?: unknown }>({
+export const system = store<{
+  status: Status | null
+  /** Whether a YubiKey can open the locked vault */
+  token: boolean
+  os: string
+  version: string
+  error?: unknown
+}>({
   status: null,
+  token: false,
   os: '',
   version: '',
 })
@@ -53,7 +62,7 @@ export async function load() {
   for (const p of saved.get().panels) if (!overviews.get()[p.id]) void loadPanel(p.id)
 }
 export async function begin() {
-  const r = await call<{ status: Status; os: string; version: string }>('start')
+  const r = await call<{ status: Status; token: boolean; os: string; version: string }>('start')
   if (r.status === 'open') await load()
   if (r.status === 'open') void loadAround().catch(() => {})
   system.set(r)
@@ -65,12 +74,13 @@ export async function opened() {
   system.set({ ...system.get(), status: 'open' })
 }
 export async function lock() {
+  const token = saved.get().tokens.length > 0
   await call('vault_lock')
   saved.set(nothing)
   overviews.set({})
   forwards.set({})
   transfers.set([])
-  system.set({ ...system.get(), status: 'locked' })
+  system.set({ ...system.get(), status: 'locked', token })
 }
 /** Changes something saved and shows the new state. */
 export async function change<T = void>(command: string, args: Record<string, unknown>) {

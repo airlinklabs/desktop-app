@@ -57,6 +57,11 @@ impl From<russh::Error> for Error {
         }
     }
 }
+impl From<russh::SendError> for Error {
+    fn from(e: russh::SendError) -> Self {
+        fail("connection_lost", e)
+    }
+}
 impl From<russh_sftp::client::error::Error> for Error {
     fn from(e: russh_sftp::client::error::Error) -> Self {
         use russh_sftp::client::error::Error as S;

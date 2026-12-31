@@ -165,6 +165,36 @@ class PhonePlugin(private val activity: Activity) : Plugin(activity) {
     null
   }
 
+  // A YubiKey. Each of these waits, so none of them may hold up the window.
+  private val token by lazy { Token(activity) }
+
+  @Command
+  fun tokenOpen(invoke: Invoke) = token.later {
+    answer(invoke) { JSObject().put("ok", token.open()) }
+  }
+
+  @Command
+  fun tokenSend(invoke: Invoke) = token.later {
+    answer(invoke) {
+      val command = Base64.decode(invoke.parseArgs(Args::class.java).text, Base64.NO_WRAP)
+      JSObject().put("text", Base64.encodeToString(token.send(command), Base64.NO_WRAP))
+    }
+  }
+
+  @Command
+  fun tokenCancel(invoke: Invoke) = answer(invoke) {
+    token.cancel()
+    null
+  }
+
+  @Command
+  fun tokenClose(invoke: Invoke) = token.later {
+    answer(invoke) {
+      token.close()
+      null
+    }
+  }
+
   /** Back on the first page: out of sight, but what is open stays open. */
   @Command
   fun home(invoke: Invoke) = answer(invoke) {

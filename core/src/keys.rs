@@ -17,6 +17,9 @@ pub fn kind(a: &Algorithm) -> String {
         Algorithm::Ed25519 => "Ed25519".into(),
         Algorithm::Rsa { .. } => "RSA".into(),
         Algorithm::Ecdsa { .. } => "ECDSA".into(),
+        // As OpenSSH calls those of a security key
+        Algorithm::SkEd25519 => "Ed25519-SK".into(),
+        Algorithm::SkEcdsaSha2NistP256 => "ECDSA-SK".into(),
         a => a.to_string(),
     }
 }
@@ -27,7 +30,10 @@ fn public(k: &PublicKey, name: &str) -> Result<String> {
     Ok(format!("{} {}", two.join(" "), name.replace(char::is_whitespace, "-")))
 }
 pub fn generate(name: &str) -> Result<Key> {
-    let k = PrivateKey::from(Ed25519Keypair::from_seed(&crate::util::random::<32>()));
+    entry(name, &PrivateKey::from(Ed25519Keypair::from_seed(&crate::util::random::<32>())))
+}
+/// A new key as the vault keeps it
+pub fn entry(name: &str, k: &PrivateKey) -> Result<Key> {
     Ok(Key {
         id: crate::util::id(),
         name: name.into(),

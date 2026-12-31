@@ -71,6 +71,28 @@ export const codes: Record<string, string> = {
   shell_refused: msg('The server allows no shell.'),
   ssh: msg('The SSH connection failed.'),
   timeout: msg('No answer in time.'),
+  token: msg('The YubiKey could not do this. Take it out, put it back in and try again.'),
+  token_access: msg(
+    'Your system does not let the app use the YubiKey. On Linux, install the package libfido2 and plug the YubiKey in again.',
+  ),
+  token_known: msg('This YubiKey is already set up.'),
+  token_lost: msg('The connection to the YubiKey broke off. Hold it still until the app is done.'),
+  token_missing: msg('No YubiKey was found.'),
+  token_no_pin: msg(
+    'This YubiKey has no PIN yet. Set a FIDO2 PIN in the app Yubico Authenticator, then try again.',
+  ),
+  token_old: msg(
+    'This security key is too old for this. It needs FIDO2, like a YubiKey 5 or a Security Key.',
+  ),
+  token_other: msg('This is another YubiKey than the one that was set up for this.'),
+  token_pin_blocked: msg(
+    'The PIN of this YubiKey is blocked after too many wrong tries. Only a reset of the YubiKey helps, which deletes what is on it.',
+  ),
+  token_pin_pause: msg('Too many wrong PINs. Take the YubiKey out, put it back in and try again.'),
+  token_pin_wrong: msg('The PIN is wrong.'),
+  token_several: msg('Several security keys are plugged in. Leave only the one that you want to set up.'),
+  token_untouched: msg('The YubiKey was not touched in time.'),
+  token_windows: msg('This version of Windows cannot open the vault with a YubiKey. Windows 11 can.'),
   too_deep: msg('The folders are nested too deeply.'),
   too_large: msg('This is too large.'),
   too_large_for_editor: msg('This file is too large for the editor.'),

@@ -2,6 +2,7 @@
 
 use crate::ask::{Asker, Field, Kind};
 use crate::error::{Error, Result, err, fail};
+use crate::fido::{self, Fido};
 use crate::keys;
 use crate::util::{lock, now};
 use crate::vault::{Host, Known, Vault};
@@ -42,6 +43,7 @@ type Slot = Arc<tokio::sync::Mutex<Option<Arc<Conn>>>>;
 pub struct Ssh {
     pub vault: Arc<Vault>,
     pub asker: Arc<Asker>,
+    pub fido: Arc<Fido>,
     slots: Mutex<HashMap<String, Slot>>,
     /// The `~/.ssh` of the person, read only.
     pub home: Option<PathBuf>,
@@ -168,7 +170,8 @@ pub fn label(h: &Host) -> String {
 
 impl Ssh {
     pub fn new(vault: Arc<Vault>, asker: Arc<Asker>, home: Option<PathBuf>) -> Self {
-        Self { vault, asker, slots: Mutex::default(), home }
+        let fido = Arc::new(Fido::new(asker.clone()));
+        Self { vault, asker, fido, slots: Mutex::default(), home }
     }
     /// The open connection of a host, or a new one. Two callers at once share the same attempt.
     pub async fn get(&self, host: &Host) -> Result<Arc<Conn>> {
@@ -447,22 +450,36 @@ impl Ssh {
                 Err(e) if e.is("key_encrypted") || e.is("wrong_passphrase") => self.passphrase(&k).await?,
                 r => r?,
             };
-            return one_key(user, private, h).await.map(Some);
+            return self.one_key(user, &k.name, private, h).await.map(Some);
         }
         if let Some(r) = with_agent(user, h).await {
             return Ok(Some(r));
         }
-        for name in ["id_ed25519", "id_ecdsa", "id_rsa"] {
+        for name in ["id_ed25519", "id_ecdsa", "id_rsa", "id_ed25519_sk", "id_ecdsa_sk"] {
             let Some(p) = self.home.as_ref().map(|h| h.join(name)) else { break };
             let Ok(text) = std::fs::read_to_string(p) else { continue };
             // Encrypted ones belong into the vault or the agent. Asking for each would be tiresome.
             let Ok(k) = keys::unlock(&text, None) else { continue };
-            match one_key(user, k, h).await? {
+            match self.one_key(user, name, k, h).await? {
                 AuthResult::Failure { partial_success: false, .. } => {}
                 r => return Ok(Some(r)),
             }
         }
         Ok(None)
+    }
+    async fn one_key(
+        &self,
+        user: &str,
+        name: &str,
+        k: PrivateKey,
+        h: &mut client::Handle<Client>,
+    ) -> Result<AuthResult> {
+        if fido::is_token(&k) {
+            let mut s = fido::Signer { fido: &self.fido, name, key: &k };
+            return h.authenticate_publickey_with(user, k.public_key().clone(), None, &mut s).await;
+        }
+        let hash = if k.algorithm().is_rsa() { rsa_hash(h).await } else { None };
+        Ok(h.authenticate_publickey(user, PrivateKeyWithHashAlg::new(Arc::new(k), hash)).await?)
     }
     async fn passphrase(&self, k: &crate::vault::Key) -> Result<PrivateKey> {
         for again in [false, true, true] {
@@ -490,10 +507,6 @@ impl Ssh {
 async fn rsa_hash(h: &client::Handle<Client>) -> Option<HashAlg> {
     // Without an answer of the server SHA-256 is right for all that still accept RSA.
     h.best_supported_rsa_hash().await.ok().flatten().unwrap_or(Some(HashAlg::Sha256))
-}
-async fn one_key(user: &str, k: PrivateKey, h: &mut client::Handle<Client>) -> Result<AuthResult> {
-    let hash = if k.algorithm().is_rsa() { rsa_hash(h).await } else { None };
-    Ok(h.authenticate_publickey(user, PrivateKeyWithHashAlg::new(Arc::new(k), hash)).await?)
 }
 /// An agent that is missing or does not answer is no reason to give up.
 async fn with_agent(user: &str, h: &mut client::Handle<Client>) -> Option<AuthResult> {

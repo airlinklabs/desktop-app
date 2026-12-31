@@ -1,5 +1,5 @@
 import { open as pick } from '@tauri-apps/plugin-dialog'
-import { Copy, KeyRound, Play, Plus, Trash2 } from 'lucide-react'
+import { Copy, KeyRound, Play, Plus, Trash2, Usb } from 'lucide-react'
 import { useEffect, useState } from 'react'
 import { change, forwards, hostName, lock, saved, system } from '../lib/core.ts'
 import { call, codeOf, type Forward, failure, type Snippet } from '../lib/ipc.ts'
@@ -37,6 +37,7 @@ import {
   Textarea,
   Toggle,
   toast,
+  toastError,
   useAction,
 } from '../panel/ui/core.tsx'
 import { typing } from '../panes/term.tsx'
@@ -251,7 +252,7 @@ function ForwardDialog({ f, close }: { f: Partial<Forward>; close: () => void })
 export function Keys() {
   const narrow = useNarrow()
   const { keys } = saved.use()
-  const [add, setAdd] = useState<'new' | 'import' | null>(null)
+  const [add, setAdd] = useState<'new' | 'token' | 'import' | null>(null)
   const [show, setShow] = useState<string | null>(null)
   const shown = keys.find((k) => k.id === show)
   return (
@@ -265,6 +266,7 @@ export function Keys() {
         actions={
           <>
             <Button onClick={() => setAdd('import')}>{t('Import')}</Button>
+            <Button onClick={() => setAdd('token')}>{t('Use a YubiKey')}</Button>
             <Button variant="primary" icon={<Plus className="size-4" />} onClick={() => setAdd('new')}>
               {t('Create key')}
             </Button>
@@ -280,7 +282,11 @@ export function Keys() {
         <ul className="panel rows">
           {keys.map((k) => (
             <li key={k.id} className="flex items-center gap-4 px-4 py-3">
-              <KeyRound className="size-4 flex-none text-dim" />
+              {k.kind.endsWith('-SK') ? (
+                <Usb className="size-4 flex-none text-dim" />
+              ) : (
+                <KeyRound className="size-4 flex-none text-dim" />
+              )}
               <button type="button" className="min-w-0 flex-1 text-start" onClick={() => setShow(k.id)}>
                 <span className="block truncate font-medium">{k.name}</span>
                 <span className="block truncate font-mono text-xs text-dim">
@@ -332,12 +338,13 @@ export function Keys() {
     </>
   )
 }
-function AddKey({ how, close }: { how: 'new' | 'import'; close: () => void }) {
+function AddKey({ how, close }: { how: 'new' | 'token' | 'import'; close: () => void }) {
   const [name, setName] = useState('')
   const [text, setText] = useState('')
   const [pass, setPass] = useState('')
   const [ask, setAsk] = useState(false)
   const [keep, setKeep] = useState(false)
+  const [verify, setVerify] = useState(false)
   const file = async () => {
     const p = await pick({ multiple: false, directory: false })
     if (typeof p !== 'string') return
@@ -349,12 +356,24 @@ function AddKey({ how, close }: { how: 'new' | 'import'; close: () => void }) {
     }
   }
   return (
-    <Dialog open onClose={close} title={how === 'new' ? t('Create key') : t('Import key')}>
+    <Dialog
+      open
+      onClose={close}
+      title={how === 'new' ? t('Create key') : how === 'token' ? t('Key on a YubiKey') : t('Import key')}
+      {...(how === 'token'
+        ? {
+            description: t(
+              'Signing in then only works with this YubiKey. It never leaves it, so nobody can copy it. The server needs OpenSSH 8.2 or newer.',
+            ),
+          }
+        : {})}
+    >
       <Form
-        submit={how === 'new' ? t('Create') : t('Import')}
+        submit={how === 'import' ? t('Import') : t('Create')}
         cancel={close}
         onSubmit={async () => {
           if (how === 'new') await change('key_generate', { name })
+          else if (how === 'token') await change('key_token', { name, verify })
           else
             try {
               await change('key_import', { name, text, passphrase: pass || null, keep })
@@ -368,6 +387,13 @@ function AddKey({ how, close }: { how: 'new' | 'import'; close: () => void }) {
         <Field label={t('Name')}>
           <Input autoFocus required maxLength={80} value={name} onChange={(e) => setName(e.target.value)} />
         </Field>
+        {how === 'token' && (
+          <Checkbox
+            label={t('Also ask for the PIN of the YubiKey each time')}
+            checked={verify}
+            onChange={(e) => setVerify(e.target.checked)}
+          />
+        )}
         {how === 'import' && (
           <>
             <Field label={t('Private key')}>
@@ -585,7 +611,7 @@ export function Settings() {
   const l = useLocal()
   const s = saved.use()
   const sys = system.use()
-  const [password, setPassword] = useState<'set' | 'off' | null>(null)
+  const [password, setPassword] = useState<'set' | 'off' | 'token' | null>(null)
   const act = useAction(lock)
   return (
     <>
@@ -735,8 +761,48 @@ export function Settings() {
             {s.masterPassword && <Button onClick={() => setPassword('off')}>{t('Remove')}</Button>}
             <Button onClick={() => setPassword('set')}>{s.masterPassword ? t('Change') : t('Set')}</Button>
           </Row>
+          <Row
+            label={t('YubiKey')}
+            hint={
+              s.masterPassword
+                ? t(
+                    'Opens the vault with your YubiKey and its PIN. The master password still works if you lose it.',
+                  )
+                : t(
+                    'Opens the vault with your YubiKey and its PIN. Set a master password first, in case you lose it.',
+                  )
+            }
+          >
+            <Button disabled={!s.masterPassword} onClick={() => setPassword('token')}>
+              {t('Add a YubiKey')}
+            </Button>
+          </Row>
+          {s.tokens.map((k) => (
+            <Row key={k.id} label={k.name} hint={t('Opens the vault')}>
+              <Button
+                onClick={async () => {
+                  const ok = await confirm({
+                    title: t('Remove {name}?', { name: k.name }),
+                    body: t('It does not open the vault any more. The master password still does.'),
+                    action: t('Remove'),
+                    danger: true,
+                  })
+                  if (ok) await change('vault_token_remove', { id: k.id }).catch(toastError)
+                }}
+              >
+                {t('Remove')}
+              </Button>
+            </Row>
+          ))}
           {s.masterPassword && (
-            <Row label={t('Vault')} hint={t('Asks for the master password again.')}>
+            <Row
+              label={t('Vault')}
+              hint={
+                s.tokens.length
+                  ? t('Asks for the YubiKey or the master password again.')
+                  : t('Asks for the master password again.')
+              }
+            >
               <Button busy={act.busy} onClick={() => act.run()}>
                 {t('Lock now')}
               </Button>
@@ -763,12 +829,19 @@ export function Settings() {
           />
         </Dialog>
       )}
+      {password === 'token' && <AddToken close={() => setPassword(null)} />}
       {password === 'off' && (
         <Dialog
           open
           onClose={() => setPassword(null)}
           title={t('Remove master password')}
-          description={t('Whoever uses your account on this computer can then open the vault.')}
+          description={
+            s.tokens.length
+              ? t(
+                  'Whoever uses your account on this computer can then open the vault. Your YubiKeys are removed too.',
+                )
+              : t('Whoever uses your account on this computer can then open the vault.')
+          }
         >
           <Form
             submit={t('Remove')}
@@ -783,6 +856,31 @@ export function Settings() {
         </Dialog>
       )}
     </>
+  )
+}
+function AddToken({ close }: { close: () => void }) {
+  const [name, setName] = useState('YubiKey')
+  return (
+    <Dialog
+      open
+      onClose={close}
+      title={t('Add a YubiKey')}
+      description={t('The app asks for its PIN and then for two touches. It works on this device only.')}
+    >
+      <Form
+        submit={t('Continue')}
+        cancel={close}
+        onSubmit={async () => {
+          await change('vault_token_add', { name })
+          close()
+          toast(t('Your YubiKey now opens the vault'))
+        }}
+      >
+        <Field label={t('Name')}>
+          <Input autoFocus required maxLength={60} value={name} onChange={(e) => setName(e.target.value)} />
+        </Field>
+      </Form>
+    </Dialog>
   )
 }
 export function NewPassword({

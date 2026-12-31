@@ -58,6 +58,10 @@ pub enum Kind {
     Passphrase,
     /// Questions of the server, for example for a second factor.
     Interactive,
+    /// The person should touch a security key. The only answer is "cancel".
+    Token,
+    /// The PIN of a security key
+    TokenPin,
     /// Files with these names exist already.
     Conflict,
     /// Somebody wants to see a shared terminal.

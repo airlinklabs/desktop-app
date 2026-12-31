@@ -1,11 +1,17 @@
 //! What a phone does through its own language, see `PhonePlugin.kt`: a safe place for the key of the vault, access
-//! to its files, and staying connected while another app is in front.
+//! to its files, a YubiKey over NFC or USB, and staying connected while another app is in front.
 
 use airlink_desktop_core::app::App;
 use airlink_desktop_core::error::{Result, fail};
+use airlink_desktop_core::fido::ctap::{Ctap, Link, Plug};
+use airlink_desktop_core::fido::{Reader, Stop};
 use airlink_desktop_core::vault::KeyStore;
+use base64::Engine;
+use base64::engine::general_purpose::STANDARD as B64;
 use serde_json::{Value, json};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, OnceLock};
+use std::time::Duration;
 use tauri::plugin::{Builder, PluginHandle, TauriPlugin};
 use tauri::{AppHandle, Wry};
 
@@ -59,4 +65,50 @@ impl KeyStore for Store {
 }
 pub fn store(_: &AppHandle) -> Box<dyn KeyStore> {
     Box::new(Store)
+}
+
+/// A security key at the back of the phone or in its port. `Token.kt` only carries the commands.
+struct Near;
+struct Held;
+impl Plug for Near {
+    fn links(&self) -> Result<Vec<Box<dyn Link>>> {
+        let v = run("tokenOpen", json!({})).map_err(|e| fail("token_lost", e.detail))?;
+        Ok(if v["ok"] == true { vec![Box::new(Held)] } else { vec![] })
+    }
+    fn stop(&self) {
+        let _ = run("tokenClose", json!({}));
+    }
+    fn held(&self) -> bool {
+        true
+    }
+}
+impl Link for Held {
+    fn ask(&mut self, command: &[u8], stop: &Stop) -> Result<Vec<u8>> {
+        let done = AtomicBool::new(false);
+        let r = std::thread::scope(|s| {
+            s.spawn(|| {
+                while !done.load(Ordering::Relaxed) {
+                    if stop.is_set() {
+                        let _ = run("tokenCancel", json!({}));
+                        break;
+                    }
+                    std::thread::sleep(Duration::from_millis(100));
+                }
+            });
+            let r = run("tokenSend", json!({ "text": B64.encode(command) }));
+            done.store(true, Ordering::Relaxed);
+            r
+        });
+        // Taken away too early, most of the time
+        let v = r.map_err(|e| fail(if stop.is_set() { "cancelled" } else { "token_lost" }, e.detail))?;
+        B64.decode(v["text"].as_str().unwrap_or_default()).map_err(|e| fail("token", e))
+    }
+}
+impl Drop for Held {
+    fn drop(&mut self) {
+        let _ = run("tokenClose", json!({}));
+    }
+}
+pub fn reader() -> Arc<dyn Reader> {
+    Arc::new(Ctap(Near))
 }

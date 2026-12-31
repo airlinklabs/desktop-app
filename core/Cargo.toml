@@ -24,6 +24,12 @@ dirs = "7"
 argon2 = "0.6.0"
 chacha20poly1305 = "0.11.0"
 russh = "0.67.1"
+aes = "0.9.4"
+cbc = { version = "0.2.1", features = ["alloc"] }
+ciborium = "0.2.2"
+hkdf = "0.13.0"
+hmac = "0.13.0"
+p256 = { version = "0.14.0", default-features = false, features = ["ecdh", "alloc"] }
 russh-sftp = { version = "4.0.0", features = ["raw-string"] }
 reqwest = { version = "0.13.5", default-features = false, features = ["rustls-no-provider", "stream", "json", "query", "http2", "system-proxy"] }
 rustls = { version = "0.23.49", default-features = false, features = ["aws_lc_rs", "prefer-post-quantum", "std", "tls12"] }
@@ -43,11 +49,16 @@ portable-pty = "0.9.0"
 rustls-native-certs = "0.8.5"
 trash = "5.4.2"
 [target.'cfg(target_os = "macos")'.dependencies]
+hidapi = { version = "2.6.7", default-features = false, features = ["macos-shared-device"] }
 keyring = { version = "3", features = ["apple-native"] }
 [target.'cfg(windows)'.dependencies]
+airlink-desktop-winkey = { path = "../winkey" }
 keyring = { version = "3", features = ["windows-native"] }
 [target.'cfg(target_os = "linux")'.dependencies]
+# Without C and without a library that has to be there
+hidapi = { version = "2.6.7", default-features = false, features = ["linux-native-basic-udev"] }
 keyring = { version = "3", features = ["async-secret-service", "tokio", "crypto-rust"] }
 [dev-dependencies]
 iroh-relay = { version = "1.7.0", default-features = false, features = ["server", "tls-aws-lc-rs"] }
+soft-fido2-ctap = "0.22.3"
 tempfile = "3"

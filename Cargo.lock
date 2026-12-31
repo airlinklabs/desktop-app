@@ -77,6 +77,7 @@ version = "0.9.0"
 dependencies = [
  "airlink-desktop-core",
  "airlink-desktop-drop",
+ "base64 0.23.1",
  "serde",
  "serde_json",
  "sysinfo",
@@ -98,20 +99,28 @@ dependencies = [
 name = "airlink-desktop-core"
 version = "0.9.0"
 dependencies = [
+ "aes 0.9.4",
+ "airlink-desktop-winkey",
  "argon2",
  "async-trait",
  "base64 0.23.1",
  "bytes",
+ "cbc 0.2.1",
  "chacha20poly1305",
+ "ciborium",
  "dirs",
  "futures-util",
  "getrandom 0.4.4",
  "hex",
+ "hidapi",
+ "hkdf 0.13.0",
+ "hmac 0.13.0",
  "if-addrs",
  "iroh",
  "iroh-relay",
  "keyring",
  "minisign-verify",
+ "p256",
  "portable-pty",
  "reqwest",
  "russh",
@@ -125,6 +134,7 @@ dependencies = [
  "sha1 0.11.0",
  "sha2 0.11.3",
  "socket2",
+ "soft-fido2-ctap",
  "tempfile",
  "thiserror 2.0.27",
  "tokio",
@@ -147,6 +157,13 @@ dependencies = [
  "objc2-foundation",
  "windows 0.62.2",
  "windows-core 0.62.2",
+]
+
+[[package]]
+name = "airlink-desktop-winkey"
+version = "0.9.0"
+dependencies = [
+ "windows 0.62.2",
 ]
 
 [[package]]
@@ -568,6 +585,12 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "2af50177e190e07a26ab74f8b1efbfe2ef87da2116221318cb1c2e82baf7de06"
 
 [[package]]
+name = "basic-udev"
+version = "0.1.4"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "3db06e7bba305c5de3683441e49291e1704b027c6d720574fff00e28c93d9f79"
+
+[[package]]
 name = "bcrypt-pbkdf"
 version = "0.11.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -848,6 +871,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "cbor4ii"
+version = "1.2.5"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "bdf8ceac45b2b267e889b7210129e47d3b82f3020877f24473ea0fc055488ffa"
+dependencies = [
+ "serde",
+]
+
+[[package]]
 name = "cc"
 version = "1.16.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -941,6 +973,33 @@ dependencies = [
  "serde",
  "wasm-bindgen",
  "windows-link 0.2.1",
+]
+
+[[package]]
+name = "ciborium"
+version = "0.2.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "42e69ffd6f0917f5c029256a24d0161db17cea3997d185db0d35926308770f0e"
+dependencies = [
+ "ciborium-io",
+ "ciborium-ll",
+ "serde",
+]
+
+[[package]]
+name = "ciborium-io"
+version = "0.2.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "05afea1e0a06c9be33d539b876f1ce3692f4afea2cb41f740e7743225ed1c757"
+
+[[package]]
+name = "ciborium-ll"
+version = "0.2.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "57663b653d948a338bfb3eeba9bb2fd5fcfaecb9e199e87e1eda4d9e8b240fd9"
+dependencies = [
+ "ciborium-io",
+ "half",
 ]
 
 [[package]]
@@ -2623,6 +2682,21 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "e712f64ec3850b98572bffac52e2c6f282b29fe6c5fa6d42334b30be438d95c1"
 
 [[package]]
+name = "hidapi"
+version = "2.6.7"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "818c0e1d27887aaf76fe737042e27a66b796a7b099e6d2e1a72d106c2dff3fa6"
+dependencies = [
+ "basic-udev",
+ "cc",
+ "cfg-if",
+ "libc",
+ "nix 0.30.1",
+ "pkg-config",
+ "windows-sys 0.61.2",
+]
+
+[[package]]
 name = "hkdf"
 version = "0.12.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -4086,6 +4160,18 @@ dependencies = [
  "cfg_aliases 0.2.2",
  "libc",
  "memoffset",
+]
+
+[[package]]
+name = "nix"
+version = "0.30.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "74523f3a35e05aba87a1d978330aef40f67b0304ac79c1c00b294c9830543db6"
+dependencies = [
+ "bitflags 2.13.3",
+ "cfg-if",
+ "cfg_aliases 0.2.2",
+ "libc",
 ]
 
 [[package]]
@@ -5967,6 +6053,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "secstr"
+version = "0.5.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "e04f657244f605c4cf38f6de5993e8bd050c8a303f86aeabff142d5c7c113e12"
+dependencies = [
+ "libc",
+]
+
+[[package]]
 name = "security-framework"
 version = "2.11.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -6412,6 +6507,9 @@ name = "smallvec"
 version = "1.16.7"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "a45c9b37f353e2af7d6d19bee9af91fb0c46dec0cdf92fa014e882ee916cb56b"
+dependencies = [
+ "serde",
+]
 
 [[package]]
 name = "socket2"
@@ -6421,6 +6519,46 @@ checksum = "6c82ecb6d3ec0fdcb95f7888314ae961077031c05fb6977ed0f27dab5433f17b"
 dependencies = [
  "libc",
  "windows-sys 0.61.2",
+]
+
+[[package]]
+name = "soft-fido2-crypto"
+version = "0.22.3"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "ef581fe1b395385c5b9b597f4d874c760590ee62b02f1e8cc2f6c787c892451a"
+dependencies = [
+ "aes 0.9.4",
+ "cbc 0.2.1",
+ "ed25519-dalek",
+ "hkdf 0.13.0",
+ "hmac 0.13.0",
+ "p256",
+ "p384",
+ "rand 0.10.5",
+ "sha2 0.11.3",
+ "subtle",
+ "thiserror 2.0.27",
+ "zeroize",
+]
+
+[[package]]
+name = "soft-fido2-ctap"
+version = "0.22.3"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "18ed819f4a26cd928b63d0b3a0a8a317044d9fbd0058957795ca06a0442a8b98"
+dependencies = [
+ "cbor4ii",
+ "hkdf 0.13.0",
+ "rand 0.10.5",
+ "secstr",
+ "serde",
+ "serde_bytes",
+ "sha2 0.11.3",
+ "smallvec",
+ "soft-fido2-crypto",
+ "subtle",
+ "thiserror 2.0.27",
+ "zeroize",
 ]
 
 [[package]]

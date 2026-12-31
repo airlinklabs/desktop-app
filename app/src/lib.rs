@@ -49,6 +49,14 @@ async fn online(app: &Core<'_>) {
     }
 }
 
+/// What begins once the vault is open
+async fn unlocked(app: &Core<'_>) {
+    online(app).await;
+    if let Err(e) = app.mc_ensure_bridge().await {
+        eprintln!("Minecraft bridge did not start: {e}");
+    }
+}
+
 // ── Vault ─────────────────────────────────────────────────────────────────────
 #[tauri::command]
 async fn start(app: Core<'_>, window: WebviewWindow) -> Result<Value> {
@@ -63,12 +71,12 @@ async fn start(app: Core<'_>, window: WebviewWindow) -> Result<Value> {
     #[cfg(mobile)]
     app.peers.set_name(phone::name(app.inner()).await);
     if status == Status::Open {
-        online(&app).await;
-        if let Err(e) = app.mc_ensure_bridge().await {
-            eprintln!("Minecraft bridge did not start: {e}");
-        }
+        unlocked(&app).await;
     }
-    Ok(json!({ "status": status, "os": std::env::consts::OS, "version": env!("CARGO_PKG_VERSION") }))
+    let token = status == Status::Locked && app.vault.has_tokens();
+    Ok(
+        json!({ "status": status, "token": token, "os": std::env::consts::OS, "version": env!("CARGO_PKG_VERSION") }),
+    )
 }
 #[tauri::command]
 async fn vault_create(app: Core<'_>, password: String) -> Result<()> {
@@ -77,10 +85,7 @@ async fn vault_create(app: Core<'_>, password: String) -> Result<()> {
 #[tauri::command]
 async fn vault_unlock(app: Core<'_>, password: String) -> Result<()> {
     slow(&app, move |a| a.vault.unlock(&password)).await?;
-    online(&app).await;
-    if let Err(e) = app.mc_ensure_bridge().await {
-        eprintln!("Minecraft bridge did not start: {e}");
-    }
+    unlocked(&app).await;
     Ok(())
 }
 
@@ -124,6 +129,20 @@ async fn mc_sign_out(app: Core<'_>) -> Result<()> {
     slow(&app, |a| a.mc_sign_out()).await
 }
 #[tauri::command]
+async fn vault_unlock_token(app: Core<'_>) -> Result<()> {
+    app.unlock_with_token().await?;
+    unlocked(&app).await;
+    Ok(())
+}
+#[tauri::command]
+async fn vault_token_add(app: Core<'_>, name: String) -> Result<()> {
+    app.add_token(&name).await
+}
+#[tauri::command]
+async fn vault_token_remove(app: Core<'_>, id: String) -> Result<()> {
+    slow(&app, move |a| a.vault.remove_token(&id)).await
+}
+#[tauri::command]
 async fn vault_password(app: Core<'_>, password: Option<String>) -> Result<()> {
     slow(&app, move |a| a.vault.set_password(password.as_deref())).await
 }
@@ -163,6 +182,10 @@ fn snippet_save(app: Core<'_>, snippet: Snippet) -> Result<()> {
 #[tauri::command]
 async fn key_generate(app: Core<'_>, name: String) -> Result<()> {
     slow(&app, move |a| a.generate_key(&name)).await
+}
+#[tauri::command]
+async fn key_token(app: Core<'_>, name: String, verify: bool) -> Result<()> {
+    app.token_key(&name, verify).await
 }
 #[tauri::command]
 async fn key_import(
@@ -786,14 +809,17 @@ pub fn run() {
             let store = airlink_desktop_core::app::system_store(profile.as_deref().unwrap_or("vault"));
             #[cfg(mobile)]
             let store = phone::store(a.handle());
-            a.manage(App::new(
+            let app = App::new(
                 data,
                 cache,
                 store,
                 Arc::new(move |e: Event| {
                     let _ = handle.emit_to("main", "core", e);
                 }),
-            ));
+            );
+            #[cfg(mobile)]
+            app.ssh.fido.set_reader(phone::reader());
+            a.manage(app);
             a.manage(Leaving::default());
             #[cfg(desktop)]
             a.manage(tray::Tray::default());
@@ -827,6 +853,9 @@ pub fn run() {
             start,
             vault_create,
             vault_unlock,
+            vault_unlock_token,
+            vault_token_add,
+            vault_token_remove,
             vault_password,
             vault_lock,
             vault_reset,
@@ -837,6 +866,7 @@ pub fn run() {
             delete,
             snippet_save,
             key_generate,
+            key_token,
             key_import,
             openssh_import,
             forward_save,

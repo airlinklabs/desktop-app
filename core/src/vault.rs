@@ -127,6 +127,9 @@ pub struct Me {
     /// Do not ask the router to open a port.
     pub quiet: bool,
     pub minecraft: Option<crate::microsoft::Account>,
+    /// What wraps the key of the vault, by its place in the file. With it, the key can change without asking for
+    /// the password and every security key again.
+    pub wraps: BTreeMap<String, String>,
 }
 #[derive(Clone, Default, Serialize, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
@@ -186,18 +189,56 @@ struct Lock {
     nonce: String,
     key: String,
 }
+/// A security key that opens the vault too, see [`crate::fido`].
+#[derive(Serialize, Deserialize, Clone)]
+struct Token {
+    id: String,
+    name: String,
+    /// Which key inside of the security key it is
+    credential: String,
+    /// The security key turns this into the secret that wraps the key. The same for all, so that any can be asked.
+    salt: String,
+    nonce: String,
+    key: String,
+}
 #[derive(Serialize, Deserialize)]
 struct File {
     version: u32,
     /// Present with a master password.
     lock: Option<Lock>,
+    /// Only together with a master password, for the day when the security key is lost
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    tokens: Vec<Token>,
     nonce: String,
     data: String,
 }
+#[derive(Clone)]
 struct Open {
     key: Zeroizing<[u8; 32]>,
     lock: Option<Lock>,
+    tokens: Vec<Token>,
     data: Data,
+}
+/// The name of the master password in [`Me::wraps`]
+const PASSWORD: &str = "password";
+impl Open {
+    /// Gives the data a new key. Whoever could open it before and is not in the file any more, cannot from now on.
+    fn renew(&mut self) -> Result<()> {
+        let key = Zeroizing::new(random::<32>());
+        let wraps = &self.data.me.wraps;
+        let again = |name: &str| {
+            let k = wraps.get(name).and_then(|w| B64.decode(w).ok()).and_then(|w| w.try_into().ok());
+            seal(&Zeroizing::new(k.ok_or_else(|| err("vault_damaged"))?), WRAP, &*key)
+        };
+        if let Some(l) = &mut self.lock {
+            (l.nonce, l.key) = again(PASSWORD)?;
+        }
+        for t in &mut self.tokens {
+            (t.nonce, t.key) = again(&t.id)?;
+        }
+        self.key = key;
+        Ok(())
+    }
 }
 #[derive(Clone, Copy, PartialEq, Debug, Serialize)]
 #[serde(rename_all = "lowercase")]
@@ -250,7 +291,8 @@ fn derive(password: &str, l: &Lock) -> Result<Zeroizing<[u8; 32]>> {
         .map_err(|e| fail("vault_damaged", e))?;
     Ok(out)
 }
-fn wrap(password: &str, key: &[u8; 32]) -> Result<Lock> {
+/// Also returns what the password became.
+fn wrap(password: &str, key: &[u8; 32]) -> Result<(Lock, String)> {
     if password.chars().count() < 8 {
         return Err(err("password_too_short"));
     }
@@ -261,8 +303,9 @@ fn wrap(password: &str, key: &[u8; 32]) -> Result<Lock> {
         nonce: String::new(),
         key: String::new(),
     };
-    (l.nonce, l.key) = seal(&*derive(password, &l)?, WRAP, key)?;
-    Ok(l)
+    let own = derive(password, &l)?;
+    (l.nonce, l.key) = seal(&own, WRAP, key)?;
+    Ok((l, B64.encode(&own[..])))
 }
 
 impl Vault {
@@ -293,7 +336,7 @@ impl Vault {
             if !kept {
                 return Ok(Status::New);
             }
-            let o = Open { key, lock: None, data: Data::default() };
+            let o = Open { key, lock: None, tokens: vec![], data: Data::default() };
             self.save(&o)?;
             *open = Some(o);
             return Ok(Status::Open);
@@ -317,7 +360,7 @@ impl Vault {
             return Err(err("vault_newer"));
         }
         let data = serde_json::from_slice(&unseal(&key, DATA, &f.nonce, &f.data)?)?;
-        Ok(Open { key, lock: f.lock.clone(), data })
+        Ok(Open { key, lock: f.lock.clone(), tokens: f.tokens.clone(), data })
     }
     /// The first start on a computer without a key store.
     pub fn create(&self, password: &str) -> Result<()> {
@@ -326,7 +369,9 @@ impl Vault {
             return Err(err("vault_exists"));
         }
         let key = Zeroizing::new(random::<32>());
-        let o = Open { lock: Some(wrap(password, &key)?), key, data: Data::default() };
+        let (l, own) = wrap(password, &key)?;
+        let mut o = Open { lock: Some(l), key, tokens: vec![], data: Data::default() };
+        o.data.me.wraps.insert(PASSWORD.into(), own);
         self.save(&o)?;
         *open = Some(o);
         Ok(())
@@ -334,29 +379,125 @@ impl Vault {
     pub fn unlock(&self, password: &str) -> Result<()> {
         let f = self.file()?.ok_or_else(|| err("vault_missing"))?;
         let l = f.lock.as_ref().ok_or_else(|| err("vault_missing"))?;
-        let key =
-            unseal(&*derive(password, l)?, WRAP, &l.nonce, &l.key).map_err(|_| err("wrong_password"))?;
-        let key: [u8; 32] = key[..].try_into().map_err(|_| err("vault_damaged"))?;
-        *lock(&self.open) = Some(Self::decode(&f, Zeroizing::new(key))?);
+        let own = derive(password, l)?;
+        let key = unseal(&own, WRAP, &l.nonce, &l.key).map_err(|_| err("wrong_password"))?;
+        let mut o = Self::unwrapped(&f, &key)?;
+        // Vaults from before there were security keys do not have it yet.
+        o.data.me.wraps.insert(PASSWORD.into(), B64.encode(&own[..]));
+        *lock(&self.open) = Some(o);
         Ok(())
     }
+    fn unwrapped(f: &File, key: &[u8]) -> Result<Open> {
+        Self::decode(f, Zeroizing::new(key.try_into().map_err(|_| err("vault_damaged"))?))
+    }
+
+    // ── Security keys ─────────────────────────────────────────────────────────
+    /// Whether the locked file can be opened with one.
+    pub fn has_tokens(&self) -> bool {
+        self.file().ok().flatten().is_some_and(|f| !f.tokens.is_empty())
+    }
+    /// Id and name of each, of the open vault
+    pub fn tokens(&self) -> Vec<serde_json::Value> {
+        let open = lock(&self.open);
+        let all = open.iter().flat_map(|o| &o.tokens);
+        all.map(|t| serde_json::json!({ "id": t.id, "name": t.name })).collect()
+    }
+    fn known(tokens: &[Token]) -> Result<([u8; 32], Vec<Vec<u8>>)> {
+        let bad = || err("vault_damaged");
+        let salt = match tokens.first() {
+            None => random::<32>(),
+            Some(t) => B64.decode(&t.salt).ok().and_then(|s| s.try_into().ok()).ok_or_else(bad)?,
+        };
+        let ids =
+            tokens.iter().map(|t| B64.decode(&t.credential).map_err(|_| bad())).collect::<Result<_>>()?;
+        Ok((salt, ids))
+    }
+    /// What a new security key is asked for, and those that are already there
+    pub fn token_salt(&self) -> Result<([u8; 32], Vec<Vec<u8>>)> {
+        let open = lock(&self.open);
+        let o = open.as_ref().ok_or_else(|| err("vault_locked"))?;
+        if o.lock.is_none() {
+            return Err(err("no_master_password"));
+        }
+        Self::known(&o.tokens)
+    }
+    /// The same for a vault that is still locked
+    pub fn tokens_there(&self) -> Result<([u8; 32], Vec<Vec<u8>>)> {
+        let f = self.file()?.filter(|f| !f.tokens.is_empty()).ok_or_else(|| err("vault_missing"))?;
+        Self::known(&f.tokens)
+    }
+    pub fn add_token(
+        &self,
+        name: &str,
+        credential: Vec<u8>,
+        salt: [u8; 32],
+        secret: Zeroizing<[u8; 32]>,
+    ) -> Result<()> {
+        self.alter(|o| {
+            // Both may have changed while the person looked for the security key.
+            if o.lock.is_none() {
+                return Err(err("no_master_password"));
+            }
+            if o.tokens.first().is_some_and(|t| t.salt != B64.encode(salt)) {
+                return Err(err("token"));
+            }
+            let (nonce, key) = seal(&secret, WRAP, &*o.key)?;
+            let id = crate::util::id();
+            o.data.me.wraps.insert(id.clone(), B64.encode(&secret[..]));
+            let (credential, salt) = (B64.encode(credential), B64.encode(salt));
+            o.tokens.push(Token { id, name: name.into(), credential, salt, nonce, key });
+            Ok(())
+        })
+    }
+    pub fn remove_token(&self, id: &str) -> Result<()> {
+        self.alter(|o| {
+            o.tokens.retain(|t| t.id != id);
+            o.data.me.wraps.remove(id);
+            o.renew()
+        })
+    }
+    pub fn unlock_with_token(&self, credential: &[u8], secret: &[u8; 32]) -> Result<()> {
+        let f = self.file()?.ok_or_else(|| err("vault_missing"))?;
+        let credential = B64.encode(credential);
+        let t = f.tokens.iter().find(|t| t.credential == credential).ok_or_else(|| err("token_other"))?;
+        let key = unseal(secret, WRAP, &t.nonce, &t.key).map_err(|_| err("token_other"))?;
+        *lock(&self.open) = Some(Self::unwrapped(&f, &key)?);
+        Ok(())
+    }
+    /// Changes how the vault opens. Like [`Self::change`], nothing counts before it is on the disk.
+    fn alter(&self, f: impl FnOnce(&mut Open) -> Result<()>) -> Result<()> {
+        let mut open = lock(&self.open);
+        let o = open.as_mut().ok_or_else(|| err("vault_locked"))?;
+        let mut next = o.clone();
+        f(&mut next)?;
+        self.save(&next)?;
+        *o = next;
+        Ok(())
+    }
+
     /// Sets, changes or removes the master password. The data gets a new key each time.
     pub fn set_password(&self, password: Option<&str>) -> Result<()> {
         let mut open = lock(&self.open);
         let o = open.as_mut().ok_or_else(|| err("vault_locked"))?;
-        let key = Zeroizing::new(random::<32>());
-        let l = match password {
-            Some(p) => Some(wrap(p, &key)?),
+        let mut next = o.clone();
+        match password {
+            Some(p) => {
+                let (l, own) = wrap(p, &o.key)?;
+                next.lock = Some(l);
+                next.data.me.wraps.insert(PASSWORD.into(), own);
+                next.renew()?;
+            }
             None => {
-                let text = B64.encode(&key[..]);
+                // Then everybody at this computer can open it, so a security key would only pretend to protect it.
+                (next.lock, next.tokens, next.data.me.wraps) = Default::default();
+                next.renew()?;
+                let text = B64.encode(&next.key[..]);
                 self.store.set(&text)?;
                 if self.store.get()?.as_deref() != Some(text.as_str()) {
                     return Err(err("no_key_store"));
                 }
-                None
             }
-        };
-        let next = Open { key, lock: l, data: o.data.clone() };
+        }
         if let Err(e) = self.save(&next) {
             if o.lock.is_none() {
                 self.store.set(&B64.encode(&o.key[..]))?;
@@ -389,7 +530,13 @@ impl Vault {
     fn save(&self, o: &Open) -> Result<()> {
         let text = Zeroizing::new(serde_json::to_vec(&o.data)?);
         let (nonce, data) = seal(&o.key, DATA, &text)?;
-        let f = serde_json::to_vec(&File { version: 1, lock: o.lock.clone(), nonce, data })?;
+        let f = serde_json::to_vec(&File {
+            version: 1,
+            lock: o.lock.clone(),
+            tokens: o.tokens.clone(),
+            nonce,
+            data,
+        })?;
         write_private(&self.path, &f)
     }
     pub fn read<T>(&self, f: impl FnOnce(&Data) -> T) -> Result<T> {
