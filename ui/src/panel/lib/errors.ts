@@ -16,7 +16,7 @@ const texts: Record<string, string> = {
   mc_crashed: msg('Minecraft closed right after the start.'),
   mc_java_missing: msg('Java could not be started.'),
   mc_download: msg('A Minecraft file could not be downloaded. Check your connection and try again.'),
-  microsoft_missing: msg('Signing in with Microsoft is not possible in this version of the app yet.'),
+  microsoft_late: msg('The code has expired. Sign in again to get a new one.'),
   microsoft_unreachable: msg('Microsoft cannot be reached. Check your connection.'),
   microsoft_refused: msg('Microsoft refused the sign-in. Try again.'),
   microsoft_again: msg('Your sign-in has expired. Sign out and in again in the settings, under Minecraft.'),

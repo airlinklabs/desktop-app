@@ -2,6 +2,7 @@
 
 ## [0.9.1]
 
+- Minecraft on the computer: sign in with Microsoft in the settings. A right click on a server then starts the right version and joins it, also on servers with online mode
 - Android: join a server from its menu. Minecraft opens and connects by itself. This is offered for Bedrock servers and for servers with Geyser, because the Minecraft of a phone cannot join others
 - YubiKey for SSH: create a key on it under Keys. Signing in then needs a touch, and its PIN if you want. Keys from `ssh-keygen -t ed25519-sk` can be imported
 - YubiKey for the vault: in the settings under Security, next to a master password that still works if the YubiKey is lost

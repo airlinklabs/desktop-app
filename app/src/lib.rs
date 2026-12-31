@@ -129,12 +129,13 @@ fn mc_progress(app: Core<'_>) -> Value {
 fn mc_cancel(app: Core<'_>) {
     app.mc_cancel();
 }
-/// Opens the page of Microsoft in the browser and waits until the person is back. `done` is what it shows then.
+/// Opens the page of Microsoft in the browser, tells the code for it and waits until the person has signed in.
 #[tauri::command]
-async fn mc_sign_in(app: Core<'_>, handle: AppHandle, done: String) -> Result<()> {
+async fn mc_sign_in(app: Core<'_>, handle: AppHandle, code: Channel<Value>) -> Result<()> {
     let s = app.mc_sign_in().await?;
-    handle.opener().open_url(&s.url, None::<&str>).map_err(|e| fail("io", e))?;
-    app.mc_signed_in(s, &done).await
+    let _ = code.send(json!({ "code": s.code, "url": s.url }));
+    let _ = handle.opener().open_url(&s.url, None::<&str>);
+    app.mc_signed_in(s).await
 }
 #[tauri::command]
 async fn mc_sign_out(app: Core<'_>) -> Result<()> {

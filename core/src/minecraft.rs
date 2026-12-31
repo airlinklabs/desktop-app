@@ -381,7 +381,6 @@ impl App {
         json!({
             "settings": self.mc_settings(),
             "account": account,
-            "canSignIn": !microsoft::APP.is_empty(),
         })
     }
 
@@ -450,17 +449,17 @@ impl App {
             return Err(err("mc_desktop_only"));
         }
         self.vault.read(|_| ())?;
-        let s = microsoft::SignIn::start(microsoft::APP, Default::default()).await?;
+        let s = microsoft::SignIn::start(Default::default()).await?;
         if let Some(old) = lock(&self.mc_signing).replace(CancellationToken::new()) {
             old.cancel();
         }
         Ok(s)
     }
-    pub async fn mc_signed_in(self: &Arc<Self>, s: microsoft::SignIn, done: &str) -> Result<()> {
+    pub async fn mc_signed_in(self: &Arc<Self>, s: microsoft::SignIn) -> Result<()> {
         let stop = lock(&self.mc_signing).clone().ok_or_else(|| err("cancelled"))?;
         let a = tokio::select! {
             () = stop.cancelled() => return Err(err("cancelled")),
-            a = s.finish(done) => a?,
+            a = s.finish() => a?,
         };
         self.vault.change(|d| {
             d.me.minecraft = Some(a);
@@ -478,7 +477,7 @@ impl App {
     /// The account that plays. Without one that owns the game, nothing is loaded and nothing starts.
     async fn mc_player(&self) -> Result<Player> {
         let old = self.vault.read(|d| d.me.minecraft.clone())?.ok_or_else(|| err("mc_no_account"))?;
-        let a = match microsoft::renew(old.clone(), microsoft::APP, &Default::default()).await {
+        let a = match microsoft::renew(old.clone(), &Default::default()).await {
             Ok(a) => a,
             // It was confirmed before. Without a network, that is enough for servers without online mode.
             Err(e) if e.is("microsoft_unreachable") => old.clone(),

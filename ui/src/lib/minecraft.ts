@@ -12,7 +12,6 @@ export interface McStatus {
   settings: { memoryMb: number }
   /** Name of the player who is signed in */
   account: string | null
-  canSignIn: boolean
 }
 export const mcStatus = store<McStatus | null>(null)
 /** Servers to join. On a computer empty as long as nobody is signed in, because then nothing can start. A phone has
