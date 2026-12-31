@@ -10,6 +10,7 @@ const texts: Record<string, string> = {
   vault_locked: msg('Open the vault first.'),
   mc_no_account: msg('Sign in with Microsoft in the settings first, under Minecraft.'),
   mc_not_bought: msg('This Microsoft account does not own Minecraft: Java Edition.'),
+  mc_not_installed: msg('Minecraft is not installed on this phone.'),
   mc_busy: msg('Minecraft is being prepared already.'),
   mc_running: msg('Minecraft is open already. Close it to join this server.'),
   mc_crashed: msg('Minecraft closed right after the start.'),

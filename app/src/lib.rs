@@ -97,11 +97,23 @@ async fn mc_save_settings(
     app.mc_save_settings(settings).await
 }
 #[tauri::command]
-async fn mc_servers(app: Core<'_>) -> Result<Vec<Value>> {
-    app.mc_server_list().await
+async fn mc_servers(app: Core<'_>) -> Result<Value> {
+    #[cfg(mobile)]
+    return Ok(json!(app.mc_phone_servers().await?));
+    #[cfg(desktop)]
+    Ok(json!(app.mc_server_list().await?))
 }
 #[tauri::command]
 async fn mc_launch(app: Core<'_>, server: Option<(String, String)>) -> Result<Value> {
+    #[cfg(mobile)]
+    {
+        let all = app.mc_phone_servers().await?;
+        let s = all.iter().find(|s| server.as_ref().is_some_and(|(p, id)| *p == s.panel && *id == s.id));
+        let s = s.ok_or_else(|| err("mc_no_address"))?;
+        phone::minecraft(&s.host, s.port).await?;
+        Ok(json!({ "launched": true }))
+    }
+    #[cfg(desktop)]
     app.mc_launch(server).await
 }
 #[tauri::command]

@@ -48,6 +48,8 @@ The interface only calls the commands in `app/src/lib.rs` and hears the event `c
 
 `core/src/launcher.rs` loads the version that the server runs, with its Java, into `minecraft/` in the data folder, checks each file against the lists of Mojang and Fabric, and builds the command line. The mod (`minecraft-mod/`, embedded as `core/resources/airlink-mod.jar`) is made for 1.21.4, so only this version starts with Fabric, Fabric API and the mod. While somebody is signed in, the app opens a small HTTP bridge on `127.0.0.1` with a new token on each start and writes it to `bridge.json`. The mod reads that file and asks the bridge for servers, console lines, players, commands and power. The panel key stays in the vault.
 
+A phone has none of this, no sign-in and no launcher. It offers to join servers that Bedrock players can reach, which are those with a Bedrock image and those where the panel knows the port of Geyser. `PhonePlugin.kt` then opens the installed Minecraft with the link `minecraft://connect`.
+
 **Themes.** They come with the app and are not loaded from anywhere. `ui/src/lib/theme.ts` names them, and `ui/src/themes.css` sets the tokens of each for dark and light.
 
 **Panes.** A tab is a tree of panes with dividers (`ui/src/lib/tabs.ts`), and all steps on it are pure functions. `lib/dock.ts` carries something over the window and decides on which side it goes. Files have their own dragging in `lib/drag.ts`, because they are copied and not opened. `lib/things.tsx` lists all hosts, servers, websites and machines with their icons and ways to open them, for every place that shows them.

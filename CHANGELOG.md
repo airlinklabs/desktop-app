@@ -1,5 +1,9 @@
 # Changes
 
+## [0.9.1]
+
+- Android: join a server from its menu. Minecraft opens and connects by itself. This is offered for Bedrock servers and for servers with Geyser, because the Minecraft of a phone cannot join others
+
 ## [0.9.0]
 
 - Minecraft moved into the settings and is much smaller there. The page of its own is gone

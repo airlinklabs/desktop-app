@@ -93,6 +93,26 @@ fn check_id(s: &str) -> Result<&str> {
     Ok(s)
 }
 
+#[derive(Clone, Debug, Serialize)]
+pub struct PhoneServer {
+    pub id: String,
+    pub panel: String,
+    pub name: String,
+    pub host: String,
+    pub port: u16,
+}
+/// The port for players on phones, from a server and the setups that the panel knows of it
+fn phone_port(server: &Value, setups: &Value) -> Option<u16> {
+    let image = server["image"]["name"].as_str().unwrap_or_default().to_ascii_lowercase();
+    if image.contains("bedrock") {
+        return server["address"]["port"].as_u64()?.try_into().ok().filter(|p| *p > 0);
+    }
+    let all = setups["setups"].as_array()?;
+    let port = &all.iter().find(|x| x["id"] == "geyser" && x["installed"] == true)?["values"]["port"];
+    // From a file of the server, where it can also stand as a text
+    let port = port.as_u64().or_else(|| port.as_str()?.trim().parse().ok())?;
+    port.try_into().ok().filter(|p| *p > 0)
+}
 /// The address goes into the command line of the game and comes from a panel, so only an address may pass.
 fn plain_address(a: &str) -> bool {
     a.starts_with(|c: char| c.is_ascii_alphanumeric() || c == '[')
@@ -426,6 +446,9 @@ impl App {
 
     // ── Microsoft account ─────────────────────────────────────────────────
     pub async fn mc_sign_in(&self) -> Result<microsoft::SignIn> {
+        if cfg!(target_os = "android") {
+            return Err(err("mc_desktop_only"));
+        }
         self.vault.read(|_| ())?;
         let s = microsoft::SignIn::start(microsoft::APP, Default::default()).await?;
         if let Some(old) = lock(&self.mc_signing).replace(CancellationToken::new()) {
@@ -649,6 +672,36 @@ impl App {
         Ok(out)
     }
 
+    // ── Minecraft on a phone ──────────────────────────────────────────────
+    /// Servers that the Minecraft of a phone can join: Bedrock servers, and those of the Java Edition with Geyser.
+    pub async fn mc_phone_servers(&self) -> Result<Vec<PhoneServer>> {
+        let panels = self.vault.read(|d| d.panels.iter().map(|p| p.id.clone()).collect::<Vec<_>>())?;
+        let mut out = vec![];
+        for panel in panels {
+            let (Ok(c), Ok(all)) = (self.panel(&panel), self.overview(&panel).await) else { continue };
+            for s in all["servers"].as_array().into_iter().flatten() {
+                let Some(id) = s["id"].as_str().filter(|id| check_id(id).is_ok()) else { continue };
+                let java = s["image"]["features"].as_array().is_some_and(|f| f.iter().any(|x| x == "eula"));
+                let setups = if java && phone_port(s, &Value::Null).is_none() {
+                    c.api("GET", &format!("/servers/{id}/minecraft/setups"), None).await.unwrap_or_default()
+                } else {
+                    Value::Null
+                };
+                let host = s["address"]["host"].as_str().unwrap_or_default();
+                if let Some(port) = phone_port(s, &setups).filter(|_| plain_address(host)) {
+                    out.push(PhoneServer {
+                        id: id.into(),
+                        panel: panel.clone(),
+                        name: s["name"].as_str().unwrap_or_default().into(),
+                        host: host.into(),
+                        port,
+                    });
+                }
+            }
+        }
+        Ok(out)
+    }
+
     // ── What the bridge calls ──────────────────────────────────────────────
     async fn mc_console_log(&self, panel: &str, server: &str, lines: usize) -> Result<Value> {
         check_id(panel)?;
@@ -776,6 +829,17 @@ mod tests {
         assert!(app.mc_launch(Option::None).await.unwrap_err().is("mc_no_account"));
         assert!(!dir.path().join("data/minecraft").exists());
         app.mc_shutdown();
+    }
+    #[test]
+    fn phones_join_bedrock_and_geyser_only() {
+        let server = |image: &str| json!({ "image": { "name": image }, "address": { "port": 25565 } });
+        let geyser = |installed: bool, port: Value| json!({ "setups": [{ "id": "via" }, { "id": "geyser", "installed": installed, "values": { "port": port } }] });
+        assert_eq!(phone_port(&server("Minecraft Bedrock"), &Value::Null), Some(25565));
+        assert_eq!(phone_port(&server("Paper"), &geyser(true, json!(19132))), Some(19132));
+        assert_eq!(phone_port(&server("Paper"), &geyser(true, json!("19133"))), Some(19133));
+        assert_eq!(phone_port(&server("Paper"), &geyser(false, json!(19132))), None);
+        assert_eq!(phone_port(&server("Paper"), &geyser(true, json!(70000))), None);
+        assert_eq!(phone_port(&server("Paper"), &Value::Null), None);
     }
     #[test]
     fn only_addresses_reach_the_command_line() {
