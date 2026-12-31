@@ -33,6 +33,7 @@ import javax.crypto.spec.GCMParameterSpec
 class Args {
   var text: String = ""
   var on: Boolean = false
+  var port: Int = 0
 }
 
 /** Called by `app/src/phone.rs`. */
@@ -154,6 +155,18 @@ class PhonePlugin(private val activity: Activity) : Plugin(activity) {
       Intent(Intent.ACTION_VIEW).setDataAndType(uri, "application/vnd.android.package-archive")
         .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
     )
+    null
+  }
+
+  /** Minecraft opens and joins the server. The link is the one that Microsoft describes for this. */
+  @Command
+  fun minecraft(invoke: Invoke) = answer(invoke) {
+    val a = invoke.parseArgs(Args::class.java)
+    val to = Uri.Builder().scheme("minecraft").authority("connect")
+      .appendQueryParameter("serverUrl", a.text)
+      .appendQueryParameter("serverPort", a.port.toString())
+      .build()
+    activity.startActivity(Intent(Intent.ACTION_VIEW, to).setPackage("com.mojang.minecraftpe"))
     null
   }
 

@@ -21,7 +21,7 @@ import {
   X,
 } from 'lucide-react'
 import { type ReactNode, useEffect, useRef, useState } from 'react'
-import { linked, placeName, transfers, tray } from './lib/core.ts'
+import { linked, placeName, saved, transfers, tray } from './lib/core.ts'
 import { carried, carry, choice, type Hit, preview, setPartner } from './lib/dock.ts'
 import { ghost, useDrop } from './lib/drag.ts'
 import { call, onClosing, type Place } from './lib/ipc.ts'
@@ -152,6 +152,7 @@ export function Shell() {
   const strip = useRef<HTMLDivElement>(null)
   const tab = s.tabs.find((x) => x.id === s.current)
   const { places } = useLocal()
+  const panels = saved.use().panels.length
   const narrow = useNarrow()
   usePhone()
   const front = tab ? s.panes[tab.active]! : null
@@ -164,11 +165,16 @@ export function Shell() {
   // Hosts offers to join real Minecraft servers only, so their list is kept close.
   useEffect(() => {
     void loadMc().catch(() => {})
-    const timer = setInterval(() => {
-      if (!document.hidden) void loadMcServers().catch(() => {})
-    }, 15_000)
+    // A phone needs no list of who plays, only whether a server has a way in for it. That rarely changes.
+    const read = isPhone ? loadMc : loadMcServers
+    const timer = setInterval(
+      () => {
+        if (!document.hidden) void read().catch(() => {})
+      },
+      isPhone ? 300_000 : 15_000,
+    )
     return () => clearInterval(timer)
-  }, [])
+  }, [panels])
   useEffect(() => {
     const keys = (e: KeyboardEvent) => {
       const mac = navigator.platform.startsWith('Mac')

@@ -50,6 +50,14 @@ pub async fn install(path: String) -> Result<()> {
     let f = move || run("install", json!({ "text": path }));
     tauri::async_runtime::spawn_blocking(f).await.map_err(|e| fail("io", e))?.map(|_| ())
 }
+/// Opens Minecraft, which joins the server.
+pub async fn minecraft(host: &str, port: u16) -> Result<()> {
+    let args = json!({ "text": host, "port": port });
+    let r = tauri::async_runtime::spawn_blocking(move || run("minecraft", args)).await;
+    let r = r.map_err(|e| fail("io", e))?;
+    r.map(|_| ())
+        .map_err(|e| if e.detail.contains("ActivityNotFound") { fail("mc_not_installed", "") } else { e })
+}
 struct Store;
 impl KeyStore for Store {
     fn get(&self) -> Result<Option<String>> {

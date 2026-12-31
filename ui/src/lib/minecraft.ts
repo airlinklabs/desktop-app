@@ -15,13 +15,14 @@ export interface McStatus {
   canSignIn: boolean
 }
 export const mcStatus = store<McStatus | null>(null)
-/** Servers to join. Empty as long as nobody is signed in, because then nothing can start. */
+/** Servers to join. On a computer empty as long as nobody is signed in, because then nothing can start. A phone has
+ *  its own Minecraft, which joins servers for Bedrock players. */
 export const mcServers = store<McServer[]>([])
 /** What is being prepared, with the bytes that are there and the ones that are needed */
 export const mcWork = store<{ name: string; done: number; total: number } | null>(null)
 
 export async function loadMc() {
-  if (isPhone) return
+  if (isPhone) return mcServers.set(await call<McServer[]>('mc_servers'))
   const s = await call<McStatus>('mc_status')
   mcStatus.set(s)
   await loadMcServers()
@@ -31,6 +32,7 @@ export async function loadMcServers() {
 }
 /** Gets the game ready and starts it, with a server to join or without. */
 export async function playMc(x?: McServer) {
+  if (isPhone) return void (await call('mc_launch', { server: x ? [x.panel, x.id] : null }).catch(toastError))
   if (mcWork.get()) return
   const name = x?.name ?? 'Minecraft'
   mcWork.set({ name, done: 0, total: 0 })
