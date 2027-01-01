@@ -73,7 +73,7 @@ dependencies = [
 
 [[package]]
 name = "airlink-desktop"
-version = "0.9.2"
+version = "0.9.3"
 dependencies = [
  "airlink-desktop-core",
  "airlink-desktop-drop",
@@ -97,7 +97,7 @@ dependencies = [
 
 [[package]]
 name = "airlink-desktop-core"
-version = "0.9.2"
+version = "0.9.3"
 dependencies = [
  "aes 0.9.4",
  "airlink-desktop-winkey",
@@ -149,7 +149,7 @@ dependencies = [
 
 [[package]]
 name = "airlink-desktop-drop"
-version = "0.9.2"
+version = "0.9.3"
 dependencies = [
  "gtk",
  "objc2",
@@ -161,7 +161,7 @@ dependencies = [
 
 [[package]]
 name = "airlink-desktop-winkey"
-version = "0.9.2"
+version = "0.9.3"
 dependencies = [
  "windows 0.62.2",
 ]

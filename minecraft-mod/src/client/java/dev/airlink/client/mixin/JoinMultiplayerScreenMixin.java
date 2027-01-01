@@ -5,8 +5,10 @@ import dev.airlink.client.screen.AirlinkServersScreen;
 import net.minecraft.client.gui.components.Button;
 import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.client.gui.screens.multiplayer.JoinMultiplayerScreen;
+import net.minecraft.client.multiplayer.ServerList;
 import net.minecraft.network.chat.Component;
 import org.spongepowered.asm.mixin.Mixin;
+import org.spongepowered.asm.mixin.Unique;
 import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
@@ -17,10 +19,21 @@ public abstract class JoinMultiplayerScreenMixin extends Screen {
 		super(title);
 	}
 
-	@Inject(method = "init", at = @At("HEAD"))
+	/** The screen makes and loads its list in its first init. Before that there is none to add servers to. */
+	@Inject(method = "init", at = @At(value = "INVOKE", target = "Lnet/minecraft/client/multiplayer/ServerList;load()V", shift = At.Shift.AFTER))
 	private void airlink$addServers(CallbackInfo ci) {
-		JoinMultiplayerScreen self = (JoinMultiplayerScreen) (Object) this;
-		AirlinkClient.inject(((JoinMultiplayerScreenAccessor) self).airlink$getServers());
+		AirlinkClient.inject(airlink$list());
+	}
+
+	/** Shown again, for example after a server was added. What it draws then has no Airlink servers any more. */
+	@Inject(method = "init", at = @At("HEAD"))
+	private void airlink$addServersAgain(CallbackInfo ci) {
+		if (airlink$list() != null) AirlinkClient.buildAgain();
+	}
+
+	@Unique
+	private ServerList airlink$list() {
+		return ((JoinMultiplayerScreenAccessor) (Object) this).airlink$getServers();
 	}
 
 	@Inject(method = "init", at = @At("TAIL"))
@@ -33,7 +46,6 @@ public abstract class JoinMultiplayerScreenMixin extends Screen {
 
 	@Inject(method = "removed", at = @At("HEAD"))
 	private void airlink$removeServers(CallbackInfo ci) {
-		JoinMultiplayerScreen self = (JoinMultiplayerScreen) (Object) this;
-		AirlinkClient.remove(((JoinMultiplayerScreenAccessor) self).airlink$getServers());
+		if (airlink$list() != null) AirlinkClient.remove(airlink$list());
 	}
 }

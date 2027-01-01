@@ -1,10 +1,13 @@
 package dev.airlink.client;
 
 import dev.airlink.client.mixin.JoinMultiplayerScreenAccessor;
+import dev.airlink.client.screen.AirlinkServerScreen;
+import dev.airlink.client.screen.AirlinkServersScreen;
 import net.fabricmc.api.ClientModInitializer;
 import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.screens.ConnectScreen;
+import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.client.gui.screens.TitleScreen;
 import net.minecraft.client.gui.screens.multiplayer.JoinMultiplayerScreen;
 import net.minecraft.client.multiplayer.ServerData;
@@ -15,6 +18,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.atomic.AtomicBoolean;
@@ -37,7 +41,8 @@ public final class AirlinkClient implements ClientModInitializer {
 	private static volatile List<BridgeClient.Server> servers = List.of();
 	private static volatile int version = 0;
 	private static int injectedVersion = -1;
-	private static final List<ServerData> injected = new ArrayList<>();
+	/** Also read where the game saves lists, which is another thread. */
+	private static final List<ServerData> injected = new CopyOnWriteArrayList<>();
 	private static volatile BridgeClient.Join pendingJoin;
 	private static volatile String lastError;
 	private static volatile String lastListError;
@@ -58,7 +63,7 @@ public final class AirlinkClient implements ClientModInitializer {
 		return lastError == null ? lastListError : lastError;
 	}
 
-	/** Called at the start of {@code JoinMultiplayerScreen.init()}, before the list is drawn and pinged. */
+	/** Called when the multiplayer screen has loaded its list, before it is drawn and pinged. */
 	public static void inject(ServerList list) {
 		remove(list);
 		for (BridgeClient.Server s : servers) {
@@ -70,10 +75,23 @@ public final class AirlinkClient implements ClientModInitializer {
 		injectedVersion = version;
 	}
 
+	/** The next tick makes a new multiplayer screen with the Airlink servers. */
+	public static void buildAgain() {
+		if (!servers.isEmpty()) injectedVersion = -1;
+	}
+
 	/** Called before the multiplayer screen saves its list, so Airlink servers never land in servers.dat. */
 	public static void remove(ServerList list) {
 		for (ServerData d : injected) list.remove(d);
 		injected.clear();
+	}
+
+	/** Takes the Airlink servers out of this list while it is saved. Returns the ones that were in it. */
+	public static List<ServerData> hide(ServerList list) {
+		List<ServerData> out = new ArrayList<>();
+		for (int i = 0; i < list.size(); i++) if (injected.contains(list.get(i))) out.add(list.get(i));
+		for (ServerData d : out) list.remove(d);
+		return out;
 	}
 
 	/** The screen was opened again with the same list, for example after a refresh in the server list. */
@@ -92,17 +110,32 @@ public final class AirlinkClient implements ClientModInitializer {
 	}
 
 	public static void join(Minecraft mc, String name, String address) {
-		if (!validAddress(address) || mc.screen == null) return;
+		if (!validAddress(address)) return;
 		try {
+			if (mc.level != null) {
+				mc.level.disconnect();
+				mc.disconnect();
+			}
+			// Where "Back" leads to if the server does not let the player in
+			Screen back = mc.screen instanceof AirlinkServersScreen || mc.screen instanceof AirlinkServerScreen
+				? mc.screen
+				: new JoinMultiplayerScreen(new TitleScreen());
 			ServerData data = new ServerData(name == null || name.isBlank() ? "Airlink server" : name, address, ServerData.Type.OTHER);
-			ConnectScreen.startConnecting(mc.screen, mc, ServerAddress.parseString(address), data, false, null);
+			ConnectScreen.startConnecting(back, mc, ServerAddress.parseString(address), data, false, null);
 		} catch (Exception e) {
 			lastError = "Could not connect to " + address + ": " + e.getMessage();
 		}
 	}
 
+	/** Somebody chose a server in the app, so the game goes there from everywhere, except while it loads or connects. */
 	private static boolean canAutoJoin(Minecraft mc) {
-		return mc.screen instanceof TitleScreen || mc.screen instanceof JoinMultiplayerScreen;
+		if (mc.getOverlay() != null || mc.screen instanceof ConnectScreen) return false;
+		return mc.level == null ? mc.screen != null : mc.player != null;
+	}
+
+	/** Only these show in the server list. Numbers of players change all the time and must not build it again. */
+	private static List<String> shown(List<BridgeClient.Server> list) {
+		return list.stream().map(s -> s.name() + "\n" + s.address()).toList();
 	}
 
 	private static void refreshServers() {
@@ -110,10 +143,9 @@ public final class AirlinkClient implements ClientModInitializer {
 		CompletableFuture.runAsync(() -> {
 			try {
 				List<BridgeClient.Server> next = BridgeClient.servers();
-				if (!next.equals(servers)) {
-					servers = next;
-					version++;
-				}
+				boolean changed = !shown(next).equals(shown(servers));
+				servers = next;
+				if (changed) version++;
 				lastListError = null;
 				lastError = null;
 			} catch (Exception e) {
@@ -141,8 +173,8 @@ public final class AirlinkClient implements ClientModInitializer {
 
 	private static void tick(Minecraft mc) {
 		ticks++;
-		if (ticks % 20 == 0) refreshServers();
-		if (mc.screen == null) return;
+		// The app asks the panel for each of these, so not more often than needed.
+		if (ticks % 100 == 20 && mc.level == null) refreshServers();
 		// New servers arrived from the bridge while the multiplayer list is open: build the list again with them.
 		if (mc.screen instanceof JoinMultiplayerScreen js && needsRefresh()) {
 			mc.setScreen(new JoinMultiplayerScreen(((JoinMultiplayerScreenAccessor) js).airlink$getLastScreen()));

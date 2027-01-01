@@ -16,6 +16,8 @@ use tokio_util::sync::CancellationToken;
 /// The only version that the mod was made for. Every other one starts without it.
 pub const MOD_GAME: &str = "1.21.4";
 const MOD_JAR: &[u8] = include_bytes!("../resources/airlink-mod.jar");
+/// The file that earlier versions of this app put into the folder of the official launcher
+const OLD_MOD: &str = "32a72e2beb7536982a73aed7c93ef1962302ce4b";
 const VERSIONS: &str = "https://piston-meta.mojang.com/mc/game/version_manifest_v2.json";
 const JAVA: &str = "https://launchermeta.mojang.com/v1/products/java-runtime/2ec0cc96c44e5a76b9c8b7c39df7210883d12871/all.json";
 const ASSETS: &str = "https://resources.download.minecraft.net";
@@ -456,10 +458,7 @@ impl Launcher {
             // Keys and volume as the person has them already. Without them, the questions of the first start would
             // keep the game from joining.
             let own = game_dir().and_then(|d| std::fs::read(d.join("options.txt")).ok());
-            std::fs::write(
-                game.join("options.txt"),
-                own.unwrap_or_else(|| b"onboardAccessibility:false\n".into()),
-            )?;
+            std::fs::write(game.join("options.txt"), options(&own.unwrap_or_default()))?;
         }
 
         // ── Command line
@@ -524,6 +523,12 @@ impl Launcher {
         Ok((Command { program: java, args, dir: game }, id))
     }
 }
+/// The settings of the game without its question of the first start, which would come before the server
+fn options(own: &[u8]) -> String {
+    let own = String::from_utf8_lossy(own);
+    let rest = own.lines().filter(|l| !l.starts_with("onboardAccessibility:"));
+    rest.chain(["onboardAccessibility:false"]).map(|l| format!("{l}\n")).collect()
+}
 fn write(to: &Path, bytes: &[u8], program: bool) -> Result<()> {
     if let Some(d) = to.parent() {
         std::fs::create_dir_all(d)?;
@@ -571,7 +576,7 @@ pub fn game_dir() -> Option<PathBuf> {
 /// Earlier versions put the mod to the ones of the official launcher, where it stopped every other version of the game.
 pub fn remove_old_mod() {
     let Some(old) = game_dir().map(|d| d.join("mods/airlink-mod-1.0.0.jar")) else { return };
-    if std::fs::read(&old).is_ok_and(|b| b == MOD_JAR) {
+    if std::fs::read(&old).is_ok_and(|b| hex::encode(sha1::Sha1::digest(b)) == OLD_MOD) {
         let _ = std::fs::remove_file(old);
     }
 }
@@ -595,6 +600,12 @@ mod tests {
     use super::*;
     use serde_json::json;
 
+    #[test]
+    fn no_question_before_the_server() {
+        assert_eq!(options(b""), "onboardAccessibility:false\n");
+        let own = options(b"fov:0.5\r\nonboardAccessibility:true\r\nlang:de_de\r\n");
+        assert_eq!(own, "fov:0.5\nlang:de_de\nonboardAccessibility:false\n");
+    }
     #[test]
     fn names_and_paths() {
         assert_eq!(

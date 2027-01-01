@@ -1,5 +1,11 @@
 # Changes
 
+## [0.9.3]
+
+- Minecraft 1.21.4 no longer crashes when its list of servers opens
+- Join on a server now also works while the game is open in another world or server. It leaves that one and connects
+- Your own servers in the game are saved without the ones of Airlink, and the game asks the panel less often
+
 ## [0.9.2]
 
 - Android: servers with Geyser now offer to join. The app asked the panel for something that its key may not see, and therefore found none

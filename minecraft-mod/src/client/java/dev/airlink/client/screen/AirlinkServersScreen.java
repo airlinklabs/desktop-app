@@ -107,7 +107,7 @@ public final class AirlinkServersScreen extends Screen {
 
 	@Override
 	public void tick() {
-		if (this.ticks++ % 20 == 0) this.refreshOnce();
+		if (++this.ticks % 100 == 0) this.refreshOnce();
 		if (this.done) {
 			this.done = false;
 			if (this.fetched != null) this.snapshot = this.fetched;
